@@ -26,10 +26,12 @@ stopped.
   Pinned, a plain Underline, four underline variants (dashed, dotted,
   double, wavy), seven ornamental underlines (diamonds, flourish, leaves,
   scroll, flower, bow, quill), Strikethrough and Invert.
-- **Eight soft colors**: Muted Rose, Sage, Soft Apricot, Dusty Blue, Muted
-  Gold, Lavender, Powder Cyan and Dusty Pink.
-- **A small picture beside the line** if you like: a flower, star, leaf or
-  arrow, or a picture of your own.
+- **Seven soft colors, plus a custom color** you pick yourself with a
+  visual hue/shade picker: Muted Rose, Sage, Soft Apricot, Dusty Blue, Muted
+  Gold, Lavender, Powder Cyan and Custom color.
+- **A small picture beside the line** if you like: two cats, a cat head, a
+  chick, two fish, two stars, an onigiri, an autumn leaf, a flower, a star,
+  a leaf, an arrow, or a picture of your own.
 - **Works with your page-turn buttons**, including Bluetooth page turners.
 - **Remembers your place.** Close the book, open it tomorrow, and the marker
   is on the same sentence.
@@ -39,6 +41,9 @@ stopped.
 - **Can move on its own**, either at a steady interval you set, or
   automatically timed to how long each sentence takes to read.
 - **Tap the marker** to change its color or style, or to write a note on it.
+- **Lock the marker in place** to turn its current spot into its own
+  independent highlight, with its own note and style, while the live marker
+  carries on moving. Keep as many as you like.
 - **Works in day mode and night mode.**
 
 ## Screenshots
@@ -47,7 +52,7 @@ stopped.
 | --- | --- |
 | <img src="images/marker.png" alt="A sentence marked in a book" width="340"> | <img src="images/word.png" alt="A single word marked" width="340"> |
 | **Tap the marker to change it** | **A picture beside the line** |
-| <img src="images/popup.png" alt="The popup with the eight colors" width="340"> | <img src="images/edge-image.png" alt="A star beside the marked line" width="340"> |
+| <img src="images/popup.png" alt="The popup with the color swatches" width="340"> | <img src="images/edge-image.png" alt="A star beside the marked line" width="340"> |
 | **Night mode** | **PDF files** |
 | <img src="images/night-mode.png" alt="The marker in night mode" width="340"> | <img src="images/pdf.png" alt="The marker in a PDF file" width="340"> |
 
@@ -149,11 +154,20 @@ versions.
 
 Tap the marker itself. A small window opens:
 
-- **Colors**: tap one and the marker changes straight away.
+- **Colors**: tap one and the marker changes straight away. The last swatch
+  is **Custom color**: tap it to pick any shade with a visual hue/saturation
+  picker, applied as soon as you tap Apply.
 - **Note**: write a note on the marked sentence.
-- **Style**: choose one of the 17 styles.
-- **Adjust**: make the marked part a little longer or shorter.
-- **More**: remove the marker, or copy, look up or translate the marked text.
+- **Style**: choose **Style** (one of the 17 styles) or **Edge Image** (the
+  small picture, or turn it off with its **None** row).
+- **Lock**: freezes the marker's current spot into a brand new, independent
+  persistent highlight, with its own note, style and color. The live marker
+  keeps moving as usual; the persistent highlight stays right where it was
+  created, and keeps working even if you turn Focusline off later. Tap a
+  persistent highlight to get its own popup (colors, Note, Style, **Delete**,
+  More), and keep as many of them as you like.
+- **More**: adjust the marked part (make it a little longer or shorter),
+  remove the marker, or copy, look up or translate the marked text.
 
 Everything else is in the Focusline menu:
 
@@ -185,6 +199,9 @@ Everything else is in the Focusline menu:
   will see it in your bookmark list, and you can delete it there like any
   other highlight.
 - There is only one marker in a book. It is removed when you reach the end.
+- Persistent highlights (made with **Lock**) are separate, ordinary
+  highlights too: as many as you like, each with its own note, shown in the
+  bookmark list, and unaffected by the marker or by turning Focusline off.
 - On a black-and-white screen the colors show as shades of gray. The names
   on the color buttons tell you which is which.
 

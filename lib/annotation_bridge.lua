@@ -10,6 +10,20 @@ item: it deletes-then-reinserts (position determines sort order in
 `annotations`, so an in-place field mutation isn't safe - mirrors how
 `ReaderHighlight:editHighlightStyle` does delete-then-save for PDF writes).
 
+This same bridge also creates "persistent highlights" (`item.focusline_persistent
+= true`): independent annotation items, each with its own note and style,
+created from the marker popup's "Set Persistent Highlight" button
+(ui/marker_popup.lua) but otherwise completely unrelated to "the marker"
+from that point on - there can be any number of them, none of them is
+EVER the thing `getMarkerIndex()`/`restyleMarker()`/`clearMarker()` act on,
+and disabling focusline (`Focusline:onToggleEnabled`, which calls
+clearMarker()) never touches them. Unlike the marker, a persistent
+highlight never moves once created - no delete-then-reinsert - so its
+annotation index can only change because of OTHER items being added or
+removed around it; callers therefore re-resolve it by identity
+(`findItemIndex(item)`), never cache an index across a UIManager round
+trip.
+
 Public API:
   setMarker(unit, template)   -- replace (or create) the marker at `unit`
   clearMarker()               -- remove the marker item, if any
@@ -21,12 +35,27 @@ Public API:
   getMarkerIndex()            -- current index, item (or nil)
   getMarkerItem()             -- the live item table (or nil)
   restyleMarker(template)     -- change drawer/color in place, no move
+
+  createPersistentHighlight(unit, template)
+                              -- add a new, independent persistent highlight
+                                 styled by `template` ({id,drawer,color}, see
+                                 lib/templates.lua's Templates.resolve());
+                                 returns index, item
+  restylePersistentHighlight(item, template)
+                              -- change one persistent highlight's own style/
+                                 color in place, no move
+  removeItem(item)            -- remove any item (marker or persistent) by
+                                 table identity
+  findItemIndex(item)         -- current index of a specific item table (or
+                                 nil); the only safe way to re-resolve a
+                                 persistent highlight across async UI actions
 --]]--
 
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local util = require("util")
+local Templates = require("lib/templates")
 
 -- No default note: the marker should be a plain highlight unless the user
 -- adds their own note via the stock highlight-edit dialog's "Note" button
@@ -255,6 +284,137 @@ function AnnotationBridge:restyleMarker(template)
         end
     end
     self.ui:handleEvent(Event:new("AnnotationsModified", { item }))
+    if self.ui.dialog then
+        UIManager:setDirty(self.ui.dialog, "ui")
+    end
+    return true
+end
+
+-- Persistent highlights ----------------------------------------------------
+--
+-- A persistent highlight is just a normal annotation item (same shape as
+-- the marker's, see _buildItem()) tagged `focusline_persistent = true`
+-- instead of `focusline_marker = true`, with its own note slot, and never
+-- tracked by a `self.xxx_item` live reference the way the single marker is
+-- - there can be any number of them, so each is addressed by table identity
+-- (the item table itself) rather than by a name/flag lookup that assumes
+-- there is only one.
+
+-- Current index of a specific item table in ui.annotation.annotations, or
+-- nil if it is no longer there (deleted via the stock highlight dialog,
+-- a "Text actions..." delete, or similar). Never cache this across a
+-- UIManager round trip: any OTHER highlight being added/removed shifts
+-- every index after it.
+function AnnotationBridge:findItemIndex(item)
+    if not item then
+        return nil
+    end
+    for i, candidate in ipairs(self.ui.annotation.annotations) do
+        if candidate == item then
+            return i
+        end
+    end
+    return nil
+end
+
+-- Create a brand new persistent highlight at `unit` (lib/marker.lua's unit
+-- shape), styled by `template` ({id,drawer,color}). Unlike setMarker(), this
+-- never looks for or replaces an existing item - every call adds one more
+-- independent highlight. Returns index, item.
+--
+-- `template.drawer` is encoded (see lib/templates.lua's Templates.encodeDrawer)
+-- before being saved: a persistent highlight must keep rendering with ITS
+-- OWN template even as the reader goes on to change the live marker's
+-- style/edge-image/color (which the bare "focusline" drawer name would
+-- otherwise resolve to - see lib/draw.lua).
+function AnnotationBridge:createPersistentHighlight(unit, template)
+    if not unit or not unit.pos0 or not unit.pos1 then
+        return nil
+    end
+    local encoded = { id = template.id, drawer = Templates.encodeDrawer(template), color = template.color }
+    local item = self:_buildItem(unit, encoded)
+    item.focusline_marker = nil
+    item.focusline_persistent = true
+    local index = self.ui.annotation:addItem(item)
+    if self.ui.paging then
+        local ok, err = pcall(function()
+            self.ui.highlight:writePdfAnnotation("save", item)
+        end)
+        if not ok then
+            logger.warn("focusline: writePdfAnnotation save (persistent) failed", err)
+        end
+    end
+    self.ui:handleEvent(Event:new("AnnotationsModified",
+        { item, nb_highlights_added = 1, index_modified = index }))
+    if self.view.footer then
+        self.view.footer:maybeUpdateFooter()
+    end
+    if self.ui.dialog then
+        UIManager:setDirty(self.ui.dialog, "ui")
+    end
+    return index, item
+end
+
+-- Update just the style (drawer/color) of one persistent highlight in
+-- place - the persistent-highlight-popup equivalent of restyleMarker().
+-- `template.drawer` is encoded the same way createPersistentHighlight()
+-- does, for the same reason.
+function AnnotationBridge:restylePersistentHighlight(item, template)
+    if not self:findItemIndex(item) then
+        return false
+    end
+    local drawer = Templates.encodeDrawer(template)
+    if item.drawer == drawer and item.color == template.color
+        and item.focusline_template_id == template.id then
+        if self.ui.dialog then
+            UIManager:setDirty(self.ui.dialog, "ui")
+        end
+        return true
+    end
+    local ok, err = pcall(function()
+        self.ui.highlight:writePdfAnnotation("delete", item)
+    end)
+    if not ok then
+        logger.warn("focusline: writePdfAnnotation delete (restyle persistent) failed", err)
+    end
+    item.drawer = drawer
+    item.color = template.color
+    item.focusline_template_id = template.id
+    if self.ui.paging then
+        local ok2, err2 = pcall(function()
+            self.ui.highlight:writePdfAnnotation("save", item)
+        end)
+        if not ok2 then
+            logger.warn("focusline: writePdfAnnotation save (restyle persistent) failed", err2)
+        end
+    end
+    self.ui:handleEvent(Event:new("AnnotationsModified", { item }))
+    if self.ui.dialog then
+        UIManager:setDirty(self.ui.dialog, "ui")
+    end
+    return true
+end
+
+-- Remove any item (the marker or a persistent highlight) by table identity.
+-- Mirrors clearMarker()'s write-through/event/footer/repaint sequence, but
+-- never touches `self.marker_item` - use clearMarker() for the marker.
+function AnnotationBridge:removeItem(item)
+    local index = self:findItemIndex(item)
+    if not index then
+        return false
+    end
+    local ok, err = pcall(function()
+        self.ui.highlight:writePdfAnnotation("delete", item)
+    end)
+    if not ok then
+        logger.warn("focusline: writePdfAnnotation delete (removeItem) failed", err)
+    end
+    table.remove(self.ui.annotation.annotations, index)
+    self.ui:handleEvent(Event:new("AnnotationsModified",
+        { item, nb_highlights_added = -1, index_modified = -index }))
+    if self.view.footer then
+        self.view.footer:maybeUpdateFooter()
+    end
     if self.ui.dialog then
         UIManager:setDirty(self.ui.dialog, "ui")
     end

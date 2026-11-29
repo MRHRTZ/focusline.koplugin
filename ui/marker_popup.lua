@@ -7,18 +7,25 @@ KOReader's stock highlight-edit dialog for that one annotation item.
     | [swatch] [swatch] [swatch] [swatch]      |
     | [swatch] [swatch] [swatch] [swatch]      |
     |------------------------------------------|
-    |  Note   |  Style   |  Adjust  |  More    |
+    |  Note   |  Style   |  Lock    |  More    |
     +------------------------------------------+
 
   - Tapping a swatch applies that color IMMEDIATELY (no intermediate
     "Color" button, no second dialog) and leaves the popup open, so several
     colors can be tried in a row. It closes with the X or a tap outside.
   - Note   -> KOReader's own note editor for this item.
-  - Style  -> Focusline's style picker.
-  - Adjust -> a sub-dialog holding the four boundary-nudge buttons that sit
-              in the second row of the stock dialog.
-  - More   -> the rest of the stock dialog (delete, details, the stock
-              highlight menu).
+  - Style  -> a small chooser (ui/popup_common.lua's showStyleOrEdgeImage)
+              offering Focusline's style picker or its edge-image picker.
+  - Lock   -> freezes the marker's current look into a brand new,
+              independent "persistent highlight" at this spot
+              (fl:createPersistentHighlightFromMarker) - the live marker
+              keeps moving as before. The More sub-dialog used to be the
+              only way to do this ("Set Persistent Highlight"); it is
+              common enough to earn a main-row button, so "Adjust" (used far
+              less often) moved into More to make room for it.
+  - More   -> Adjust (the boundary-nudge buttons that sit in the second row
+              of the stock dialog), delete, details, the stock highlight
+              menu.
 
 Every change goes through the plugin instance (`fl:onColorChanged`,
 `fl:onStyleChanged`, `fl:adjustMarkerBoundary`), never by mutating the
@@ -33,25 +40,20 @@ still open.
 
 local BD = require("ui/bidi")
 local ButtonDialog = require("ui/widget/buttondialog")
-local Device = require("device")
-local Font = require("ui/font")
-local Geom = require("ui/geometry")
-local IconButton = require("ui/widget/iconbutton")
-local LeftContainer = require("ui/widget/container/leftcontainer")
-local OverlapGroup = require("ui/widget/overlapgroup")
-local RightContainer = require("ui/widget/container/rightcontainer")
 local Size = require("ui/size")
-local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local util = require("util")
-local Screen = Device.screen
 local _ = require("gettext")
 
 local Colors = require("lib/colors")
+local Popup = require("ui/popup_common")
 local SwatchGrid = require("ui/swatch_grid")
-local StylePicker = require("ui/template_picker").StylePicker
+local Pickers = require("ui/template_picker")
+local StylePicker = Pickers.StylePicker
+local EdgeImagePicker = Pickers.EdgeImagePicker
+local CustomColorDialog = require("ui/custom_color_dialog")
 
 -- Nerd-font glyphs (nerdfonts/symbols.ttf is in KOReader's font fallback
 -- chain; the stock highlight dialog uses the same trick for its trash can).
@@ -62,99 +64,12 @@ local GLYPH_ADJUST = "\u{F07E}" -- horizontal arrows
 local GLYPH_MORE = "\u{F142}" -- vertical ellipsis
 local GLYPH_REMOVE = "\u{F48E}" -- trash can (same glyph as the stock dialog)
 local GLYPH_BACK = "\u{F060}" -- left arrow
-
-local CLOSE_ICON_SIZE = Screen:scaleBySize(22)
-local CLOSE_ICON_PADDING = Screen:scaleBySize(6)
+local GLYPH_PERSIST = "\u{F023}" -- padlock: "this one stays"
 
 local MarkerPopup = {}
 
-local function labelled(glyph, text)
-    return glyph .. "  " .. text
-end
-
--- Anchor a dialog just below (preferred) or above the marker, so the marker
--- itself stays visible while its color/boundaries are being changed. Falls
--- back to KOReader's default centering when the marker isn't on screen or
--- there is no room either side. Mirrors the "gesture" branch of
--- ReaderHighlight:_getDialogAnchor.
---
--- KOReader's "highlight dialog position" setting defaults to "center",
--- which would usually put the popup right on top of the marker; that
--- default is therefore not followed here. An explicit "top"/"bottom" choice
--- is honored.
 local function makeAnchor(fl, get_dialog)
-    return function()
-        local dialog = get_dialog()
-        local ui = fl.ui
-        local index = fl.bridge:getMarkerIndex()
-        if not dialog or not index then
-            return
-        end
-        local position = G_reader_settings:readSetting("highlight_dialog_position")
-        if position == "top" or position == "bottom" then
-            return ui.highlight:_getDialogAnchor(dialog, index)
-        end
-        local boxes = ui.highlight:getHighlightVisibleBoxes(index)
-        if not boxes then
-            return
-        end
-        local box0, box1 = boxes[1], boxes[#boxes]
-        if box0.y > box1.y then
-            box0, box1 = box1, box0
-        end
-        if ui.paging then
-            local page = ui.annotation.annotations[index].pos0.page
-            box0 = ui.view:pageToScreenTransform(page, box0)
-            box1 = ui.view:pageToScreenTransform(page, box1)
-            if not box0 or not box1 then
-                return
-            end
-        end
-        local padding = Size.padding.small
-        local y0 = box0.y
-        local y1 = box1.y + box1.h
-        local dialog_h = dialog:getContentSize().h + 2 * padding
-        if y1 + dialog_h <= Screen:getHeight() then
-            return { y = y1 + padding }, true -- pop down, below the marker
-        elseif dialog_h <= y0 then
-            return { y = y0 - padding } -- above the marker
-        end
-    end
-end
-
--- "Marker Color" on the left, a close (X) icon on the right.
-local function buildHeader(width, dialog, on_close)
-    local close_button = IconButton:new{
-        icon = "close",
-        width = CLOSE_ICON_SIZE,
-        height = CLOSE_ICON_SIZE,
-        padding = CLOSE_ICON_PADDING,
-        padding_right = 0,
-        allow_flash = false,
-        show_parent = dialog,
-        callback = on_close,
-    }
-    local height = close_button:getSize().h
-    local dimen = Geom:new{ w = width, h = height }
-    return OverlapGroup:new{
-        dimen = dimen:copy(),
-        -- The two containers below already mirror themselves for RTL UIs;
-        -- letting OverlapGroup mirror too would cancel that out.
-        allow_mirroring = false,
-        LeftContainer:new{
-            dimen = dimen:copy(),
-            TextWidget:new{
-                text = _("Marker Color"),
-                face = Font:getFace("x_smalltfont"),
-                bold = true,
-                max_width = width - close_button:getSize().w,
-            },
-        },
-        RightContainer:new{
-            dimen = dimen:copy(),
-            close_button,
-        },
-    }
+    return Popup.makeAnchor(fl, function() return fl.bridge:getMarkerIndex() end, get_dialog)
 end
 
 -- Main popup -------------------------------------------------------------
@@ -178,7 +93,7 @@ function MarkerPopup.show(fl)
         buttons = {
             {
                 {
-                    text = labelled(GLYPH_NOTE, _("Note")),
+                    text = Popup.labelled(GLYPH_NOTE, _("Note")),
                     callback = function()
                         close()
                         local index = fl.bridge:getMarkerIndex()
@@ -188,27 +103,41 @@ function MarkerPopup.show(fl)
                     end,
                 },
                 {
-                    text = labelled(GLYPH_STYLE, _("Style")),
+                    text = Popup.labelled(GLYPH_STYLE, _("Style")),
                     callback = function()
                         close()
-                        StylePicker.show(fl.settings, {
-                            current_style_id = fl.settings:getStyleId(),
-                            color = Colors.drawColor(fl.settings:getColorName()),
-                            on_pick = function(style)
-                                fl:onStyleChanged(style)
+                        Popup.showStyleOrEdgeImage(
+                            function()
+                                StylePicker.show(fl.settings, {
+                                    current_style_id = fl.settings:getStyleId(),
+                                    color = Colors.drawColor(fl.settings:getColorName()),
+                                    on_pick = function(style)
+                                        fl:onStyleChanged(style)
+                                    end,
+                                })
                             end,
-                        })
+                            function()
+                                EdgeImagePicker.show(fl.settings, {
+                                    plugin_root = fl.plugin_root,
+                                    current_edge_image_id = fl.settings:isEdgeImageEnabled()
+                                        and fl.settings:getEdgeImageId() or nil,
+                                    on_pick = function(edge_image)
+                                        fl:onEdgeImageChanged(edge_image)
+                                    end,
+                                })
+                            end
+                        )
                     end,
                 },
                 {
-                    text = labelled(GLYPH_ADJUST, _("Adjust")),
+                    text = Popup.labelled(GLYPH_PERSIST, _("Lock")),
                     callback = function()
                         close()
-                        MarkerPopup.showAdjust(fl)
+                        fl:createPersistentHighlightFromMarker()
                     end,
                 },
                 {
-                    text = labelled(GLYPH_MORE, _("More")),
+                    text = Popup.labelled(GLYPH_MORE, _("More")),
                     callback = function()
                         close()
                         MarkerPopup.showMore(fl)
@@ -219,19 +148,33 @@ function MarkerPopup.show(fl)
     }
 
     local width = dialog:getAddedWidgetAvailableWidth()
+    local grid
+    grid = SwatchGrid.new{
+        width = width,
+        palette = Colors.resolvePalette(fl.settings),
+        current_id = item.color,
+        on_pick = function(color_id)
+            fl:onColorChanged(color_id)
+            UIManager:setDirty(dialog, "ui")
+        end,
+        on_custom_tap = function()
+            CustomColorDialog.show{
+                current_hex = fl.settings:getCustomColorHex() or Colors.CUSTOM_DEFAULT_HEX,
+                on_apply = function(hex)
+                    fl.settings:setCustomColorHex(hex)
+                    fl:onColorChanged(Colors.CUSTOM_ID)
+                    grid:setCurrent(Colors.CUSTOM_ID)
+                    grid:refreshColor(Colors.CUSTOM_ID, hex)
+                    UIManager:setDirty(dialog, "ui")
+                end,
+            }
+        end,
+    }
     local content = VerticalGroup:new{
         align = "left",
-        buildHeader(width, dialog, close),
+        Popup.buildHeader(width, dialog, _("Marker Color"), close),
         VerticalSpan:new{ width = Size.padding.default },
-        SwatchGrid.new{
-            width = width,
-            palette = Colors.PALETTE,
-            current_id = item.color,
-            on_pick = function(color_id)
-                fl:onColorChanged(color_id)
-                UIManager:setDirty(dialog, "ui")
-            end,
-        },
+        grid,
         VerticalSpan:new{ width = Size.padding.default },
     }
     -- Keep ButtonDialog's key-focus layout to its own button row; the
@@ -291,7 +234,7 @@ function MarkerPopup.showAdjust(fl)
             },
             {
                 {
-                    text = labelled(GLYPH_BACK, _("Back")),
+                    text = Popup.labelled(GLYPH_BACK, _("Back")),
                     callback = function()
                         UIManager:close(dialog)
                         MarkerPopup.show(fl)
@@ -328,12 +271,21 @@ function MarkerPopup.showMore(fl)
         buttons = {
             {
                 {
-                    text = labelled(GLYPH_REMOVE, _("Delete")),
+                    text = Popup.labelled(GLYPH_ADJUST, _("Adjust")),
+                    callback = function()
+                        close()
+                        MarkerPopup.showAdjust(fl)
+                    end,
+                },
+                {
+                    text = Popup.labelled(GLYPH_REMOVE, _("Delete")),
                     callback = function()
                         close()
                         fl:removeMarker()
                     end,
                 },
+            },
+            {
                 {
                     text = _("Details"),
                     callback = function()
@@ -344,8 +296,6 @@ function MarkerPopup.showMore(fl)
                         end
                     end,
                 },
-            },
-            {
                 {
                     -- The stock dialog's "…" button: copy, dictionary,
                     -- translate, search, etc. for the marked text.
@@ -359,8 +309,10 @@ function MarkerPopup.showMore(fl)
                         end
                     end,
                 },
+            },
+            {
                 {
-                    text = labelled(GLYPH_BACK, _("Back")),
+                    text = Popup.labelled(GLYPH_BACK, _("Back")),
                     callback = function()
                         close()
                         MarkerPopup.show(fl)

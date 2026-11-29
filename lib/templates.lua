@@ -83,11 +83,30 @@ local STYLE_ALIASES = {
     lighten = "box",
 }
 
+-- Sentinel returned by ui/template_picker.lua's EdgeImagePicker for its
+-- always-first "None" row - picking it means "no edge image", the same
+-- state as Settings:isEdgeImageEnabled() being false (for the live marker)
+-- or a persistent highlight's own encoded edge id being nil. Every caller
+-- that hands an edge-image pick to Focusline (main.lua's onEdgeImageChanged/
+-- onPersistentEdgeImageChanged) checks for this id before treating the
+-- picked value as a real edge image.
+Templates.EDGE_NONE_ID = "__focusline_edge_none__"
+
 Templates.EDGE_IMAGES_BUILTIN = {
     { id = "edge_flower", label = _("Flower"), edge_icon = "icons/flower.svg", edge_position = "left" },
     { id = "edge_star", label = _("Star"), edge_icon = "icons/star.svg", edge_position = "left" },
     { id = "edge_leaf", label = _("Leaf"), edge_icon = "icons/leaf.svg", edge_position = "left" },
     { id = "edge_arrow", label = _("Arrow"), edge_icon = "icons/arrow.svg", edge_position = "right" },
+    { id = "edge_cat_blue", label = _("Cat (blue)"), edge_icon = "icons/cat_blue.png", edge_position = "left" },
+    { id = "edge_cat_black", label = _("Cat (black)"), edge_icon = "icons/cat_black.png", edge_position = "left" },
+    { id = "edge_cat_head", label = _("Cat head"), edge_icon = "icons/cat_head.png", edge_position = "left" },
+    { id = "edge_star_outline", label = _("Star (sketch)"), edge_icon = "icons/star_outline.png", edge_position = "left" },
+    { id = "edge_star_filled", label = _("Star (filled)"), edge_icon = "icons/star_filled.png", edge_position = "left" },
+    { id = "edge_fish_outline", label = _("Fish (sketch)"), edge_icon = "icons/fish_outline.png", edge_position = "left" },
+    { id = "edge_fish_gold", label = _("Fish (gold)"), edge_icon = "icons/fish_gold.png", edge_position = "left" },
+    { id = "edge_onigiri", label = _("Onigiri"), edge_icon = "icons/onigiri.png", edge_position = "left" },
+    { id = "edge_leaf_autumn", label = _("Leaf (autumn)"), edge_icon = "icons/leaf_autumn.png", edge_position = "left" },
+    { id = "edge_chick", label = _("Chick"), edge_icon = "icons/chick.png", edge_position = "left" },
 }
 
 local STYLES_BY_ID = {}
@@ -224,6 +243,76 @@ function Templates.resolveComposite(settings, style_id, edge_image_id)
         edge_icon = edge and edge.edge_icon or nil,
         edge_position = edge and edge.edge_position or nil,
     }
+end
+
+-- Persistent highlights (lib/annotation_bridge.lua's createPersistentHighlight/
+-- restylePersistentHighlight) need a look that stays exactly as styled even
+-- as the reader keeps changing the LIVE marker's style/edge-image/color
+-- settings afterwards - unlike the marker, a persistent highlight has no
+-- "current settings" of its own to continuously re-resolve from.
+--
+-- The marker's composite look all funnels through one shared drawer name,
+-- "focusline" (see resolve() below), which lib/draw.lua's patched
+-- drawHighlightRect resolves by asking the live plugin instance "what does
+-- the marker look like right now" (`getCurrentTemplate()`) - there is no
+-- item argument to tell two "focusline"-drawn items apart. A persistent
+-- highlight therefore can't just reuse plain "focusline": its frozen look
+-- has to ride along in the drawer string itself, so lib/draw.lua can
+-- recover it with no per-item settings to consult. `encodeDrawer`/
+-- `decodePersistentTemplateId` are that encoding, used ONLY for persistent
+-- highlights - the live marker keeps using plain "focusline".
+--
+-- A template whose `.drawer` is a stock kind ("underscore"/"strikeout"/
+-- "invert", i.e. no edge image and no hand-drawn style) needs no encoding at
+-- all: it already renders via KOReader's own drawer of that name, which (like
+-- every other per-item field) is read from `item.drawer` directly - no
+-- "which item" ambiguity to begin with.
+Templates.PERSISTENT_PREFIX = "focusline_persist:"
+
+function Templates.encodeDrawer(template)
+    if template.drawer == "focusline" then
+        return Templates.PERSISTENT_PREFIX .. template.id
+    end
+    return template.drawer
+end
+
+-- Returns the template id encoded by encodeDrawer(), or nil if `drawer` is
+-- not one of ours (a stock drawer name, or the live marker's plain
+-- "focusline").
+function Templates.decodePersistentTemplateId(drawer)
+    if type(drawer) ~= "string" then
+        return nil
+    end
+    return drawer:match("^" .. Templates.PERSISTENT_PREFIX:gsub("%p", "%%%1") .. "(.+)$")
+end
+
+-- Like resolveComposite(), but starting from a saved `id` (a template's own
+-- `.id` field, e.g. a persistent highlight's `item.focusline_template_id`)
+-- instead of a separately-tracked style_id/edge_image_id pair - for an item
+-- whose look is NOT (unlike the live marker's) continuously re-derived from
+-- settings, see lib/draw.lua's per-item template lookup for persistent
+-- highlights.
+function Templates.resolveCompositeFromId(settings, id)
+    local style_id, edge_id = Templates.decomposeId(id)
+    return Templates.resolveComposite(settings, style_id, edge_id)
+end
+
+-- The inverse of Templates.resolve()'s `id` field (`style.id` or
+-- `style.id .. "+" .. edge.id`): splits it back into the style id and the
+-- edge image id (nil if there was none) it was built from. Used to re-open
+-- the Style/Edge Image pickers already pointed at a saved item's current
+-- look - e.g. a persistent highlight's `item.focusline_template_id`, which
+-- (unlike the live marker) has no settings-derived style_id/edge_image_id of
+-- its own to read back.
+function Templates.decomposeId(id)
+    if not id then
+        return nil, nil
+    end
+    local style_id, edge_id = id:match("^(.-)%+(.+)$")
+    if style_id then
+        return style_id, edge_id
+    end
+    return id, nil
 end
 
 return Templates

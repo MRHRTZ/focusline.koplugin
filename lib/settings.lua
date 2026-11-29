@@ -57,6 +57,7 @@ local GLOBAL_DEFAULTS = {
     cycle_style_ids = { "box", "border", "pinned", "underscore", "strikeout", "invert", "underline_wavy" },
     notification = true,
     edge_images = nil, -- user-imported edge images get appended here (see lib/templates.lua)
+    custom_color_hex = nil, -- nil = the reader never picked a custom color yet (see lib/colors.lua's Colors.CUSTOM_DEFAULT_HEX)
 }
 
 local DOC_DEFAULTS = {
@@ -103,6 +104,15 @@ function Settings:new(o)
         end
     end
     o.global:flush()
+    -- The custom color's hex has to be in Blitbuffer.HIGHLIGHT_COLORS before
+    -- anything tries to resolve "fl_custom" (a saved marker/highlight using
+    -- it, or the swatch grid) - lib/colors.lua's module-load-time
+    -- Colors.register() runs before any saved hex exists to read, so a
+    -- previously-picked custom color is (re-)registered here on every open.
+    local custom_hex = o.global:readSetting("custom_color_hex")
+    if custom_hex then
+        Colors.registerCustom(custom_hex)
+    end
     return o
 end
 
@@ -175,6 +185,20 @@ end
 
 function Settings:setColorName(value)
     self:setGlobal("color_name", value)
+end
+
+-- "Custom color" (lib/colors.lua's Colors.CUSTOM_ID): a hex code the reader
+-- typed in, global like every other palette color. Returns nil if the
+-- reader never set one yet (the swatch then falls back to
+-- Colors.CUSTOM_DEFAULT_HEX purely as a placeholder look, not a real value
+-- to pick).
+function Settings:getCustomColorHex()
+    return self:getGlobal("custom_color_hex")
+end
+
+function Settings:setCustomColorHex(hex)
+    self:setGlobal("custom_color_hex", hex)
+    Colors.registerCustom(hex)
 end
 
 function Settings:getStyleId()

@@ -280,7 +280,7 @@ function SettingsMenu.build(fl)
                 callback = function(touchmenu_instance)
                     EdgeImagePicker.show(settings, {
                         plugin_root = fl.plugin_root,
-                        current_edge_image_id = settings:getEdgeImageId(),
+                        current_edge_image_id = settings:isEdgeImageEnabled() and settings:getEdgeImageId() or nil,
                         on_pick = function(edge_image)
                             fl:onEdgeImageChanged(edge_image)
                             refreshMenu(touchmenu_instance)
@@ -294,7 +294,7 @@ function SettingsMenu.build(fl)
                 end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    ColorPicker.show(settings:getColorName(), function(color_name)
+                    ColorPicker.show(settings, settings:getColorName(), function(color_name)
                         fl:onColorChanged(color_name)
                         refreshMenu(touchmenu_instance)
                     end)

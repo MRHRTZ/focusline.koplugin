@@ -14,8 +14,22 @@ look the same.
         current_id = "fl_gold",       -- may be nil / not in the palette
         columns = 4,                  -- default 4
         on_pick = function(id) end,   -- called after the selection moved
+        on_custom_tap = function(entry) end, -- called INSTEAD of on_pick when
+                                       -- the "Custom color" swatch (the
+                                       -- palette entry with `is_custom`,
+                                       -- lib/colors.lua's Colors.CUSTOM_ID)
+                                       -- is tapped - every tap on it opens a
+                                       -- hex-code picker rather than applying
+                                       -- a fixed color, so the caller owns
+                                       -- showing that dialog and, once a hex
+                                       -- is chosen, calling grid:setCurrent()/
+                                       -- grid:refreshColor() and its own
+                                       -- on_pick-equivalent itself.
     }
     grid:setCurrent("fl_rose")        -- move the selection programmatically
+    grid:refreshColor("fl_custom")    -- re-read a palette entry's color (for
+                                       -- the custom swatch, after its hex
+                                       -- changed) and repaint just that swatch
 
 The returned widget is a plain VerticalGroup; the caller owns repainting
 (typically `UIManager:setDirty(dialog, "ui")` from `on_pick`).
@@ -74,13 +88,22 @@ local function fitLabelFace(palette, max_w)
     return Font:getFace("cfont", LABEL_SIZES[#LABEL_SIZES])
 end
 
+-- The pencil hint added to the "Custom color" swatch's label, so it reads
+-- differently from a normal, already-final color even before it is tapped.
+local GLYPH_EDIT = "\u{270E} "
+
 local Swatch = InputContainer:extend{
-    color = nil, -- Blitbuffer color
+    color = nil, -- Blitbuffer color (already night-mode pre-inverted, see
+                 -- Colors.swatchColor() - always displays as `hex` on screen)
+    hex = nil, -- the same color's "#RRGGBB", used only to pick a readable
+               -- label color (Colors.contrastTextColor) - independent of
+               -- night mode for the same reason `color` is pre-inverted
     label = nil, -- the color's name, drawn in the middle of the swatch
     face = nil, -- label font
     width = nil,
     height = SWATCH_H,
     selected = false,
+    is_custom = false, -- the "Custom color" slot: label gets a pencil hint
     callback = nil,
 }
 
@@ -98,15 +121,23 @@ function Swatch:_build()
     if self.selected then
         text = CHECK .. text
     end
+    if self.is_custom then
+        text = GLYPH_EDIT .. text
+    end
     local content
     if text ~= "" then
         content = TextWidget:new{
             text = text,
             face = self.face or Font:getFace("cfont", 14),
             bold = self.selected,
-            -- Dark text on the pastel swatch. In night mode the screen is
-            -- inverted, so "white" is what comes out dark.
-            fgcolor = Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK,
+            -- Most palette swatches are pale pastels (dark text reads fine),
+            -- but the custom swatch can be ANY color the reader picks,
+            -- including a dark one - so its label brightness follows the
+            -- swatch's own luminance rather than always assuming "light
+            -- background". Colors.contrastTextColor() already accounts for
+            -- night mode's screen-wide inversion.
+            fgcolor = self.hex and Colors.contrastTextColor(self.hex)
+                or (Screen.night_mode and Blitbuffer.COLOR_WHITE or Blitbuffer.COLOR_BLACK),
             max_width = self.width - 2 * border - 2 * LABEL_PADDING,
         }
     else
@@ -132,6 +163,19 @@ function Swatch:setSelected(selected)
         return
     end
     self.selected = selected
+    if self[1] then
+        self[1]:free()
+    end
+    self:_build()
+end
+
+-- Re-reads self.color/self.hex (caller has already changed them) and
+-- repaints - used for the "Custom color" swatch after its hex changes.
+function Swatch:refreshColor(color, hex)
+    self.color = color
+    if hex then
+        self.hex = hex
+    end
     if self[1] then
         self[1]:free()
     end
@@ -170,11 +214,20 @@ function SwatchGrid.new(opts)
         local swatch
         swatch = Swatch:new{
             color = Colors.swatchColor(entry),
+            hex = entry.hex,
             label = entry.label,
             face = label_face,
             width = swatch_w,
             selected = entry.id == opts.current_id,
+            is_custom = entry.is_custom or false,
             callback = function()
+                if entry.is_custom and opts.on_custom_tap then
+                    -- The custom swatch never applies itself on tap: it
+                    -- opens a hex-code picker, and the caller decides what
+                    -- to do once (if) a hex comes back from it.
+                    opts.on_custom_tap(entry)
+                    return
+                end
                 for _, other in ipairs(swatches) do
                     other:setSelected(other == swatch)
                 end
@@ -191,6 +244,23 @@ function SwatchGrid.new(opts)
     function grid:setCurrent(id)
         for _, swatch in ipairs(swatches) do
             swatch:setSelected(swatch.color_id == id)
+        end
+    end
+
+    -- Re-reads `entry.hex` for the swatch with `id` (the caller has already
+    -- changed it, e.g. in a resolved copy of the palette - see
+    -- Colors.resolvePalette()) and repaints just that swatch's color, so a
+    -- freshly-picked custom color shows up without rebuilding the whole grid.
+    function grid:refreshColor(id, hex)
+        for _, swatch in ipairs(swatches) do
+            if swatch.color_id == id then
+                local color = Blitbuffer.colorFromString(hex)
+                if color and Screen.night_mode then
+                    color = color:invert()
+                end
+                swatch:refreshColor(color, hex)
+                return
+            end
         end
     end
 

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.0
+
+### Persistent highlights
+
+- A new **Lock** button on the marker popup's main row freezes the marker's
+  current look into a brand new, independent highlight right where the
+  marker is standing. The live marker keeps moving as usual; the persistent
+  highlight stays exactly where it was created.
+- There can be any number of persistent highlights in a book. Each keeps its
+  own note, style and color from that point on, is unaffected by the live
+  marker changing or moving, and survives turning Focusline off entirely.
+- Tapping a persistent highlight opens its own popup: the same colors /
+  Note / Style / More layout as the marker popup, but with **Delete** on the
+  main row instead of Lock (its own most-used action), and "Adjust" moved
+  into More to make room.
+
+### Colors
+
+- The last color swatch is now **Custom color** instead of a fixed "Dusty
+  Pink". Tapping it opens a real visual color picker: a row of hues, then a
+  saturation/value grid at that hue, with a live preview showing the hex
+  code. Tapping Apply uses the color immediately, no separate confirm step.
+- The custom color's swatch and preview label text switch between black and
+  white automatically, whichever reads clearly against the picked color.
+- Picking a custom color applies it right away and keeps the picker open,
+  same as every other swatch.
+
+### Looks
+
+- Ten new pictures for the edge image: two cats, a cat head, a chick, two
+  fish, two stars, an onigiri and an autumn leaf, alongside the original
+  flower, star, leaf and arrow.
+- The marker popup's **Style** button now opens a small chooser first:
+  Style or Edge Image, both reachable from one button.
+- The edge image picker has a **None** row at the top, so the picture can be
+  turned off from the same list instead of needing a separate menu toggle.
+
 ## 0.2.0
 
 ### Looks

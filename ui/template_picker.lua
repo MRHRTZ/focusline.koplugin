@@ -240,7 +240,8 @@ end
 -- Built-ins + user-imported (Templates.getEdgeImages); only this picker
 -- offers "Import PNG/SVG…", rename, and delete.
 
--- opts: plugin_root, current_edge_image_id, on_pick(edge_image)
+-- opts: plugin_root, current_edge_image_id (nil means "None"/disabled),
+-- on_pick(edge_image)
 function EdgeImagePicker.show(settings, opts)
     local plugin_root = opts.plugin_root
     local edge_images = Templates.getEdgeImages(settings)
@@ -253,6 +254,27 @@ function EdgeImagePicker.show(settings, opts)
         UIManager:close(dialog)
         EdgeImagePicker.show(settings, opts)
     end
+
+    -- "None" row always comes first: turns the edge-image overlay off
+    -- entirely (Settings:isEdgeImageEnabled() false for the live marker, or
+    -- a nil edge id in a persistent highlight's own frozen template). Not a
+    -- real catalog entry - its preview paints nothing, which reads as "no
+    -- icon" on its own with no placeholder graphic needed.
+    local none_entry = { id = Templates.EDGE_NONE_ID, label = _("None") }
+    local none_row = PickerRow:new{
+        paint_fn = function() end,
+        label = none_entry.label,
+        width = row_width,
+        is_current = opts.current_edge_image_id == nil,
+        callback = function()
+            if opts.on_pick then
+                opts.on_pick(none_entry)
+            end
+            UIManager:close(dialog)
+        end,
+    }
+    table.insert(rows, none_row)
+    table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })
 
     local function offerDelete(edge_image)
         UIManager:show(ConfirmBox:new{

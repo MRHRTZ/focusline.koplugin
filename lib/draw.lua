@@ -26,6 +26,7 @@ local Screen = require("device").screen
 local Size = require("ui/size")
 local logger = require("logger")
 local util = require("util")
+local Templates = require("lib/templates")
 
 local Draw = {}
 
@@ -646,17 +647,32 @@ end
 
 -- `fl` is the resolved focusline context needed at draw time:
 --   fl.plugin_root            -- absolute path to focusline.koplugin/, for icons
---   fl:getCurrentTemplate()   -- returns the live marker's composite look
+--   fl.settings               -- needed to resolve a persistent highlight's
+--                                OWN frozen template (edge images can be
+--                                user-imported, so resolving one needs
+--                                Settings:getUserEdgeImages())
+--   fl:getCurrentTemplate()   -- returns the LIVE MARKER's composite look
 --                                ({style_kind, edge_icon, edge_position}), or
---                                nil. Only one annotation item ever carries
---                                the "focusline" drawer (the single marker),
---                                so drawHighlightRect never needs to know
---                                *which* item it's painting - there both
+--                                nil. Used only when `drawer == "focusline"`
+--                                exactly (the live marker never encodes
+--                                itself, see Templates.encodeDrawer) - both
 --                                stock call sites (drawPageSavedHighlight /
 --                                drawXPointerSavedHighlight / drawTempHighlight)
---                                pass through unmodified, with no extra
---                                argument, and we just ask "what does the
---                                marker look like right now".
+--                                pass it through unmodified, with no extra
+--                                argument, so there is no other way to tell
+--                                "paint the marker" apart from "paint this
+--                                other item" than the drawer string itself.
+--
+-- A persistent highlight sharing the marker's hand-drawn/edge-image look
+-- can coexist with a live marker styled completely differently (or move
+-- while the live marker doesn't, etc.), so it cannot simply reuse the bare
+-- "focusline" drawer - there would be no way here to know THIS item's own
+-- template rather than the marker's current one. Templates.encodeDrawer()
+-- instead folds the resolved template id into the drawer STRING itself
+-- (lib/annotation_bridge.lua's createPersistentHighlight/
+-- restylePersistentHighlight do this), so it arrives here as an ordinary
+-- per-item field needing no new plumbing: decoded back out below via
+-- Templates.decodePersistentTemplateId().
 --
 -- IMPORTANT: the ReaderView monkey-patch below is installed at most ONCE per
 -- KOReader process (it patches the class, not an instance), but `fl` itself
@@ -677,12 +693,18 @@ function Draw.install(fl)
     local orig_drawHighlightRect = ReaderView.drawHighlightRect
 
     ReaderView.drawHighlightRect = function(self, bb, _x, _y, rect, drawer, color, draw_note_mark)
-        if drawer ~= "focusline" then
+        local active = Draw._active
+        local persistent_id = Templates.decodePersistentTemplateId(drawer)
+        if drawer ~= "focusline" and not persistent_id then
             return orig_drawHighlightRect(self, bb, _x, _y, rect, drawer, color, draw_note_mark)
         end
 
-        local active = Draw._active
-        local template = (active and active:getCurrentTemplate()) or { style_kind = "box" }
+        local template
+        if persistent_id then
+            template = Templates.resolveCompositeFromId(active and active.settings, persistent_id)
+        else
+            template = (active and active:getCurrentTemplate()) or { style_kind = "box" }
+        end
         local plugin_root = active and active.plugin_root
 
         local x, y, w, h = rect.x, rect.y, rect.w, rect.h
@@ -692,8 +714,17 @@ function Draw.install(fl)
 
         local painter = HAND_DRAWN_STYLES[style_kind]
         if painter then
+            -- Persistent highlights are not tracked by lib/marker.lua (there
+            -- is no single "current unit" for an arbitrary one of them), so
+            -- rectEnds() has no boxes to match `rect` against and falls back
+            -- to treating every line as both first and last - a style like
+            -- "Pinned" then shows its start/end handle on every line of a
+            -- multi-line persistent highlight, rather than only its very
+            -- first/last. Cosmetic-only; the fallback never mis-renders a
+            -- single-line one (by far the common case for both markers and
+            -- persistent highlights).
             local is_first, is_last = true, true
-            if ENDS_MATTER[style_kind] then
+            if ENDS_MATTER[style_kind] and not persistent_id then
                 is_first, is_last = rectEnds(active and active.marker, rect)
             end
             painter(bb, x, y, w, h, fill_color, is_gray, is_first, is_last)
@@ -717,7 +748,13 @@ function Draw.install(fl)
         -- this is what lets ANY style carry a decorative edge image.
         if template.edge_icon then
             local bounds
-            local marker = active and active.marker
+            -- Only the live marker can ask lib/marker.lua where its text
+            -- line's free space begins (getLineBounds); a persistent
+            -- highlight's icon is placed with no such hint (paintEdgeIcon
+            -- falls back to the rect's own edges), which can hang it over a
+            -- neighbouring word on a line it doesn't fully own - an accepted
+            -- trade-off for highlights lib/marker.lua knows nothing about.
+            local marker = (not persistent_id) and active and active.marker
             if marker then
                 local ok, res = pcall(marker.getLineBounds, marker, rect)
                 bounds = ok and res or nil

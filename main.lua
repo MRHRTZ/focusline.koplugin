@@ -24,6 +24,7 @@ local Resume = require("lib/resume")
 local Settings = require("lib/settings")
 local Templates = require("lib/templates")
 local MarkerPopup = require("ui/marker_popup")
+local PersistentPopup = require("ui/persistent_popup")
 local SettingsMenu = require("ui/settings_menu")
 local UnsupportedNotice = require("ui/unsupported_notice")
 
@@ -305,7 +306,16 @@ function Focusline:onStyleChanged(style)
     self:_refreshMarkerStyle()
 end
 
+-- `edge_image` may be the ui/template_picker.lua EdgeImagePicker's "None"
+-- pseudo-entry (Templates.EDGE_NONE_ID) instead of a real catalog entry -
+-- picking that turns the overlay off instead of selecting an id, the same
+-- end state as the settings menu's separate "Edge image" toggle being off.
 function Focusline:onEdgeImageChanged(edge_image)
+    if edge_image.id == Templates.EDGE_NONE_ID then
+        self.settings:setEdgeImageEnabled(false, true)
+        self:_refreshMarkerStyle()
+        return
+    end
     self.settings:setEdgeImageId(edge_image.id, true)
     if not self.settings:isEdgeImageEnabled() then
         self.settings:setEdgeImageEnabled(true, true)
@@ -397,6 +407,119 @@ function Focusline:removeMarker()
     self:_clearMarkerAnnotationOnly()
 end
 
+-- Persistent highlights (ui/marker_popup.lua's "Set Persistent Highlight",
+-- ui/persistent_popup.lua) ---------------------------------------------
+--
+-- A persistent highlight is a SEPARATE annotation item from the live
+-- marker, created at the marker's current position but otherwise entirely
+-- independent from that point on: it has its own note, keeps whatever
+-- style/color it was given (restyling the live marker afterwards, or even
+-- disabling Focusline entirely - see onToggleEnabled, which only ever
+-- clears the tracked marker item - never touches it), and is only ever
+-- removed by the reader's own "Delete" in ui/persistent_popup.lua or
+-- KOReader's own highlight UI.
+
+-- "Set Persistent Highlight" (ui/marker_popup.lua's More menu): snapshot the
+-- marker's current unit and style into a brand new, independent item.
+-- Requires the marker to currently have somewhere to snapshot FROM; does
+-- nothing if focusline is inactive or has no live unit yet.
+function Focusline:createPersistentHighlightFromMarker()
+    if not self:_isActive() or not self.marker or not self.marker.unit then
+        return
+    end
+    local index, item = self.bridge:createPersistentHighlight(self.marker.unit, self:_resolveTemplate())
+    if index and self.settings:isNotificationEnabled() then
+        Notification:notify(_("Persistent highlight added"))
+    end
+    return index, item
+end
+
+-- The style id a persistent highlight's OWN (frozen) template decodes to,
+-- for pre-selecting the right row when ui/persistent_popup.lua opens the
+-- style picker - mirrors `_resolveTemplate()`/`getCurrentTemplate()`'s
+-- settings-derived lookup for the live marker, but there are no "current
+-- settings" for a persistent highlight to read: its look lives entirely in
+-- `item.drawer` (see lib/templates.lua's Templates.encodeDrawer/decomposeId).
+function Focusline:getPersistentStyleId(item)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    if persistent_id then
+        local style_id = Templates.decomposeId(persistent_id)
+        return style_id
+    end
+    -- A stock drawer ("underscore"/"strikeout"/"invert"): its own name IS
+    -- the matching style id (see main.lua's _adoptMarkerStyle for the same
+    -- equivalence on the marker side).
+    return item.drawer
+end
+
+-- Restyle one persistent highlight in place (no move), keeping its CURRENT
+-- edge image and swapping only the style - mirrors onStyleChanged(), but for
+-- an explicit item rather than the tracked marker.
+function Focusline:onPersistentStyleChanged(item, style)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    local _, edge_id = Templates.decomposeId(persistent_id)
+    local template = Templates.resolve(self.settings, style.id, edge_id, item.color)
+    self.bridge:restylePersistentHighlight(item, template)
+end
+
+-- The edge image id a persistent highlight's OWN (frozen) template decodes
+-- to (nil if it has none), for pre-selecting the right row when
+-- ui/persistent_popup.lua opens the edge-image picker - mirrors
+-- getPersistentStyleId() above, see its comment for why this can't just
+-- read settings the way the live marker's _currentEdgeImageId() does.
+function Focusline:getPersistentEdgeImageId(item)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    if not persistent_id then
+        return nil -- stock drawer: no edge image possible
+    end
+    local _, edge_id = Templates.decomposeId(persistent_id)
+    return edge_id
+end
+
+-- Restyle one persistent highlight in place (no move), keeping its CURRENT
+-- style and swapping only the edge image - mirrors onEdgeImageChanged(), but
+-- for an explicit item rather than the tracked marker. `edge_image` may be
+-- the "None" pseudo-entry (Templates.EDGE_NONE_ID), same as
+-- onEdgeImageChanged().
+function Focusline:onPersistentEdgeImageChanged(item, edge_image)
+    local style_id = self:getPersistentStyleId(item)
+    local edge_id = edge_image.id ~= Templates.EDGE_NONE_ID and edge_image.id or nil
+    local template = Templates.resolve(self.settings, style_id, edge_id, item.color)
+    self.bridge:restylePersistentHighlight(item, template)
+end
+
+-- Restyle one persistent highlight's color in place - mirrors
+-- onColorChanged(), but for an explicit item. Keeps its current style/edge
+-- image untouched.
+function Focusline:onPersistentColorChanged(item, color_id)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    local style_id, edge_id
+    if persistent_id then
+        style_id, edge_id = Templates.decomposeId(persistent_id)
+    else
+        style_id = item.drawer -- stock drawer name doubling as style id
+    end
+    local template = Templates.resolve(self.settings, style_id, edge_id, color_id)
+    self.bridge:restylePersistentHighlight(item, template)
+end
+
+-- Nudge one persistent highlight's start/end, exactly like
+-- adjustMarkerBoundary() but for an explicit item with no lib/marker.lua
+-- unit to re-anchor afterwards (persistent highlights are never tracked by
+-- lib/marker.lua).
+function Focusline:adjustPersistentBoundary(item, side, direction, move_by_char)
+    local index = self.bridge:findItemIndex(item)
+    if not index then
+        return
+    end
+    self.ui.highlight:updateHighlight(index, side, direction, move_by_char)
+end
+
+-- "Delete" in ui/persistent_popup.lua's More menu.
+function Focusline:removePersistentHighlight(item)
+    self.bridge:removeItem(item)
+end
+
 -- Hooks into ReaderHighlight ------------------------------------------------
 --
 -- Installed on this document's ReaderHighlight INSTANCE (never the class),
@@ -445,6 +568,14 @@ function Focusline:_installHighlightHooks()
                 MarkerPopup.show(fl)
                 return
             end
+            -- Persistent highlights route to their own popup REGARDLESS of
+            -- fl:_isActive() - they are independent of the live marker/
+            -- Focusline being enabled, see the "Persistent highlights"
+            -- section above.
+            if item and item.focusline_persistent then
+                PersistentPopup.show(fl, item)
+                return
+            end
             return orig(hl, index, ...)
         end
     end
@@ -463,9 +594,18 @@ function Focusline:_installHighlightHooks()
     install("getHighlightStyleString", function(orig)
         return function(hl, drawer, ...)
             local label = orig(hl, drawer, ...)
-            if label == nil and drawer == "focusline" then
+            if label ~= nil then
+                return label
+            end
+            if drawer == "focusline" then
                 local style = Templates.getStyleById(fl.settings:getStyleId())
-                label = style and style.label or _("Focusline")
+                return style and style.label or _("Focusline")
+            end
+            local persistent_id = Templates.decodePersistentTemplateId(drawer)
+            if persistent_id then
+                local style_id = Templates.decomposeId(persistent_id)
+                local style = Templates.getStyleById(style_id)
+                return style and style.label or _("Focusline")
             end
             return label
         end
