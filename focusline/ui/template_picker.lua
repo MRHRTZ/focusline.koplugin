@@ -57,8 +57,8 @@ local Screen = Device.screen
 local _ = require("gettext")
 local T = ffiutil.template
 
-local Draw = require("lib/draw")
-local Templates = require("lib/templates")
+local Draw = require("focusline/lib/draw")
+local Templates = require("focusline/lib/templates")
 
 local StylePicker = {}
 local EdgeImagePicker = {}

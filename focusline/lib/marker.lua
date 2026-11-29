@@ -11,7 +11,7 @@ This module does NOT touch annotations or drawing; `main.lua` wires it to
 
 local Event = require("ui/event")
 local logger = require("logger")
-local SegmenterFactory = require("lib/segmenter/init")
+local SegmenterFactory = require("focusline/lib/segmenter/init")
 
 local Marker = {}
 Marker.__index = Marker

@@ -43,7 +43,7 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local Screen = Device.screen
 local _ = require("gettext")
 
-local Colors = require("lib/colors")
+local Colors = require("focusline/lib/colors")
 
 local CustomColorDialog = {}
 

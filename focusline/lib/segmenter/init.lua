@@ -4,8 +4,8 @@ Picks the rolling or paging segmenter implementation based on
 `lib/marker.lua` never needs to know which one it's talking to.
 --]]--
 
-local RollingSegmenter = require("lib/segmenter/rolling")
-local PagingSegmenter = require("lib/segmenter/paging")
+local RollingSegmenter = require("focusline/lib/segmenter/rolling")
+local PagingSegmenter = require("focusline/lib/segmenter/paging")
 
 local Segmenter = {}
 

@@ -15,7 +15,7 @@ need no bespoke persistence code.
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
 
-local Colors = require("lib/colors")
+local Colors = require("focusline/lib/colors")
 
 local GLOBAL_SETTINGS_FILE = DataStorage:getSettingsDir() .. "/focusline_settings.lua"
 
@@ -318,7 +318,7 @@ end
 -- catalog: renamed ids are brought up to date, unknown and repeated ones
 -- dropped.
 function Settings:getCycleStyleIds()
-    local Templates = require("lib/templates")
+    local Templates = require("focusline/lib/templates")
     local ids, seen = {}, {}
     for _, id in ipairs(self:getGlobal("cycle_style_ids") or GLOBAL_DEFAULTS.cycle_style_ids) do
         local style = Templates.getStyleById(id)

@@ -26,7 +26,7 @@ local Screen = require("device").screen
 local Size = require("ui/size")
 local logger = require("logger")
 local util = require("util")
-local Templates = require("lib/templates")
+local Templates = require("focusline/lib/templates")
 
 local Draw = {}
 

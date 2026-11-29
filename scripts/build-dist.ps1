@@ -43,7 +43,7 @@ foreach ($name in '_meta.lua', 'main.lua', 'README.md', 'CHANGES.md', 'LICENSE')
     $files.Add($name)
 }
 
-foreach ($dir in 'lib', 'ui') {
+foreach ($dir in 'focusline\lib', 'focusline\ui') {
     $base = Join-Path $root $dir
     Get-ChildItem -LiteralPath $base -Recurse -File -Filter '*.lua' | ForEach-Object {
         $files.Add($_.FullName.Substring($root.Length + 1))

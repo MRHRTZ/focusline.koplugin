@@ -11,9 +11,9 @@ local ButtonDialog = require("ui/widget/buttondialog")
 local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 
-local Colors = require("lib/colors")
-local SwatchGrid = require("ui/swatch_grid")
-local CustomColorDialog = require("ui/custom_color_dialog")
+local Colors = require("focusline/lib/colors")
+local SwatchGrid = require("focusline/ui/swatch_grid")
+local CustomColorDialog = require("focusline/ui/custom_color_dialog")
 
 local ColorPicker = {}
 

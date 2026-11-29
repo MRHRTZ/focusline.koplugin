@@ -1,43 +1,41 @@
 --[[--
-The popup shown when the reader taps a "persistent highlight" (created via
-the marker popup's "Set Persistent Highlight" button, see
-`lib/annotation_bridge.lua`'s `createPersistentHighlight`/`main.lua`'s
-`createPersistentHighlightFromMarker`) - the same color/note/style/adjust/
-delete pattern as `ui/marker_popup.lua`, but for an independent annotation
-item that is never "the marker": it has its own note, is unaffected by the
-live marker moving or by Focusline being disabled, and there can be any
-number of them open across a book.
+The popup shown when the reader taps the Focusline marker, replacing
+KOReader's stock highlight-edit dialog for that one annotation item.
 
     +------------------------------------------+
-    | Highlight Color                       X  |
+    | Marker Color                          X  |
     | [swatch] [swatch] [swatch] [swatch]      |
     | [swatch] [swatch] [swatch] [swatch]      |
     |------------------------------------------|
-    |  Note   |  Style   | Delete   |  More    |
+    |  Note   |  Style   |  Lock    |  More    |
     +------------------------------------------+
 
-Every popup here takes `item` (the annotation item table) rather than
-reading a single tracked reference the way MarkerPopup reads
-`fl.bridge:getMarkerItem()` - there can be many persistent highlights, so
-the one being edited has to be threaded through explicitly. Its CURRENT
-index is re-resolved on every action via `fl.bridge:findItemIndex(item)`
-(table identity), since other annotations being added/removed can shift it
-at any time while a dialog is open - mirrors how MarkerPopup never caches
-`fl.bridge:getMarkerIndex()` either.
+  - Tapping a swatch applies that color IMMEDIATELY (no intermediate
+    "Color" button, no second dialog) and leaves the popup open, so several
+    colors can be tried in a row. It closes with the X or a tap outside.
+  - Note   -> KOReader's own note editor for this item.
+  - Style  -> a small chooser (ui/popup_common.lua's showStyleOrEdgeImage)
+              offering Focusline's style picker or its edge-image picker.
+  - Lock   -> freezes the marker's current look into a brand new,
+              independent "persistent highlight" at this spot
+              (fl:createPersistentHighlightFromMarker) - the live marker
+              keeps moving as before. The More sub-dialog used to be the
+              only way to do this ("Set Persistent Highlight"); it is
+              common enough to earn a main-row button, so "Adjust" (used far
+              less often) moved into More to make room for it.
+  - More   -> Adjust (the boundary-nudge buttons that sit in the second row
+              of the stock dialog), delete, details, the stock highlight
+              menu.
 
-Style/color changes go through `fl:onPersistentStyleChanged`/
-`fl:onPersistentColorChanged`/`fl:onPersistentEdgeImageChanged`
-(lib/annotation_bridge.lua's restylePersistentHighlight under the hood)
-rather than mutating the item directly, for the same reason the marker
-never does: so the saved annotation and whatever lib/draw.lua reads to
-paint it never disagree.
+Every change goes through the plugin instance (`fl:onColorChanged`,
+`fl:onStyleChanged`, `fl:adjustMarkerBoundary`), never by mutating the
+annotation item directly - that is what keeps the settings menu, the
+marker's own state and the saved annotation in agreement.
 
-Unlike ui/marker_popup.lua (where "Lock" creates a NEW persistent highlight
-and so belongs on the main row, pushing "Adjust" into More), a persistent
-highlight has no equivalent "freeze it" action - it is already the frozen
-one. "Delete" is the action its own reader reaches for most often (removing
-one of possibly many persistent highlights scattered through a book), so it
-takes the main row slot instead, and "Adjust" moves into More here too.
+The marker's annotation index is re-resolved on every action
+(`fl.bridge:getMarkerIndex()`) rather than captured once: auto-advance can
+move the marker (delete + re-insert, i.e. a new index) while a dialog is
+still open.
 --]]--
 
 local BD = require("ui/bidi")
@@ -49,32 +47,37 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local util = require("util")
 local _ = require("gettext")
 
-local Colors = require("lib/colors")
-local Popup = require("ui/popup_common")
-local SwatchGrid = require("ui/swatch_grid")
-local Pickers = require("ui/template_picker")
+local Colors = require("focusline/lib/colors")
+local Popup = require("focusline/ui/popup_common")
+local SwatchGrid = require("focusline/ui/swatch_grid")
+local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
-local CustomColorDialog = require("ui/custom_color_dialog")
+local CustomColorDialog = require("focusline/ui/custom_color_dialog")
 
+-- Nerd-font glyphs (nerdfonts/symbols.ttf is in KOReader's font fallback
+-- chain; the stock highlight dialog uses the same trick for its trash can).
+-- A Button shows either text or an icon, never both, hence glyph-in-text.
 local GLYPH_NOTE = "\u{F040}" -- pencil
 local GLYPH_STYLE = "\u{F1FC}" -- paint brush
 local GLYPH_ADJUST = "\u{F07E}" -- horizontal arrows
 local GLYPH_MORE = "\u{F142}" -- vertical ellipsis
-local GLYPH_REMOVE = "\u{F48E}" -- trash can
+local GLYPH_REMOVE = "\u{F48E}" -- trash can (same glyph as the stock dialog)
 local GLYPH_BACK = "\u{F060}" -- left arrow
+local GLYPH_PERSIST = "\u{F023}" -- padlock: "this one stays"
 
-local PersistentPopup = {}
+local MarkerPopup = {}
 
-local function makeAnchor(fl, item, get_dialog)
-    return Popup.makeAnchor(fl, function() return fl.bridge:findItemIndex(item) end, get_dialog)
+local function makeAnchor(fl, get_dialog)
+    return Popup.makeAnchor(fl, function() return fl.bridge:getMarkerIndex() end, get_dialog)
 end
 
 -- Main popup -------------------------------------------------------------
 
-function PersistentPopup.show(fl, item)
+function MarkerPopup.show(fl)
     local ui = fl.ui
-    if not fl.bridge:findItemIndex(item) then
+    local item = fl.bridge:getMarkerItem()
+    if not item then
         return
     end
 
@@ -84,16 +87,16 @@ function PersistentPopup.show(fl, item)
     end
 
     dialog = ButtonDialog:new{
-        name = "focusline_persistent_popup",
+        name = "focusline_marker_popup",
         colorful = true,
-        anchor = makeAnchor(fl, item, function() return dialog end),
+        anchor = makeAnchor(fl, function() return dialog end),
         buttons = {
             {
                 {
                     text = Popup.labelled(GLYPH_NOTE, _("Note")),
                     callback = function()
                         close()
-                        local index = fl.bridge:findItemIndex(item)
+                        local index = fl.bridge:getMarkerIndex()
                         if index then
                             ui.highlight:editNote(index)
                         end
@@ -105,21 +108,21 @@ function PersistentPopup.show(fl, item)
                         close()
                         Popup.showStyleOrEdgeImage(
                             function()
-                                local style_id = fl:getPersistentStyleId(item)
                                 StylePicker.show(fl.settings, {
-                                    current_style_id = style_id,
-                                    color = Colors.drawColor(item.color),
+                                    current_style_id = fl.settings:getStyleId(),
+                                    color = Colors.drawColor(fl.settings:getColorName()),
                                     on_pick = function(style)
-                                        fl:onPersistentStyleChanged(item, style)
+                                        fl:onStyleChanged(style)
                                     end,
                                 })
                             end,
                             function()
                                 EdgeImagePicker.show(fl.settings, {
                                     plugin_root = fl.plugin_root,
-                                    current_edge_image_id = fl:getPersistentEdgeImageId(item),
+                                    current_edge_image_id = fl.settings:isEdgeImageEnabled()
+                                        and fl.settings:getEdgeImageId() or nil,
                                     on_pick = function(edge_image)
-                                        fl:onPersistentEdgeImageChanged(item, edge_image)
+                                        fl:onEdgeImageChanged(edge_image)
                                     end,
                                 })
                             end
@@ -127,17 +130,17 @@ function PersistentPopup.show(fl, item)
                     end,
                 },
                 {
-                    text = Popup.labelled(GLYPH_REMOVE, _("Delete")),
+                    text = Popup.labelled(GLYPH_PERSIST, _("Lock")),
                     callback = function()
                         close()
-                        fl:removePersistentHighlight(item)
+                        fl:createPersistentHighlightFromMarker()
                     end,
                 },
                 {
                     text = Popup.labelled(GLYPH_MORE, _("More")),
                     callback = function()
                         close()
-                        PersistentPopup.showMore(fl, item)
+                        MarkerPopup.showMore(fl)
                     end,
                 },
             },
@@ -151,7 +154,7 @@ function PersistentPopup.show(fl, item)
         palette = Colors.resolvePalette(fl.settings),
         current_id = item.color,
         on_pick = function(color_id)
-            fl:onPersistentColorChanged(item, color_id)
+            fl:onColorChanged(color_id)
             UIManager:setDirty(dialog, "ui")
         end,
         on_custom_tap = function()
@@ -159,7 +162,7 @@ function PersistentPopup.show(fl, item)
                 current_hex = fl.settings:getCustomColorHex() or Colors.CUSTOM_DEFAULT_HEX,
                 on_apply = function(hex)
                     fl.settings:setCustomColorHex(hex)
-                    fl:onPersistentColorChanged(item, Colors.CUSTOM_ID)
+                    fl:onColorChanged(Colors.CUSTOM_ID)
                     grid:setCurrent(Colors.CUSTOM_ID)
                     grid:refreshColor(Colors.CUSTOM_ID, hex)
                     UIManager:setDirty(dialog, "ui")
@@ -169,11 +172,13 @@ function PersistentPopup.show(fl, item)
     }
     local content = VerticalGroup:new{
         align = "left",
-        Popup.buildHeader(width, dialog, _("Highlight Color"), close),
+        Popup.buildHeader(width, dialog, _("Marker Color"), close),
         VerticalSpan:new{ width = Size.padding.default },
         grid,
         VerticalSpan:new{ width = Size.padding.default },
     }
+    -- Keep ButtonDialog's key-focus layout to its own button row; the
+    -- swatches are touch targets, not FocusManager items.
     content.not_focusable = true
     dialog:addWidget(content)
     UIManager:show(dialog)
@@ -181,9 +186,15 @@ function PersistentPopup.show(fl, item)
 end
 
 -- "Adjust" sub-dialog ----------------------------------------------------
+-- The four boundary-nudge buttons from the stock dialog's second row: move
+-- the marker's start or end one word left/right. As in the stock dialog,
+-- holding a button nudges by a single character instead and toggles that
+-- mode for subsequent taps (rolling documents only - KOReader has no
+-- per-character move for PDFs).
 
-function PersistentPopup.showAdjust(fl, item)
-    if not fl.bridge:findItemIndex(item) then
+function MarkerPopup.showAdjust(fl)
+    local item = fl.bridge:getMarkerItem()
+    if not item then
         return
     end
     local enabled = not item.text_edited
@@ -200,20 +211,20 @@ function PersistentPopup.showAdjust(fl, item)
             text = label,
             enabled = enabled,
             callback = function()
-                fl:adjustPersistentBoundary(item, side, direction, move_by_char)
+                fl:adjustMarkerBoundary(side, direction, move_by_char)
             end,
             hold_callback = function()
                 move_by_char = not move_by_char
-                fl:adjustPersistentBoundary(item, side, direction, true)
+                fl:adjustMarkerBoundary(side, direction, true)
             end,
         }
     end
 
     dialog = ButtonDialog:new{
-        name = "focusline_persistent_adjust",
-        title = _("Adjust highlight"),
+        name = "focusline_marker_adjust",
+        title = _("Adjust marker"),
         title_align = "center",
-        anchor = makeAnchor(fl, item, function() return dialog end),
+        anchor = makeAnchor(fl, function() return dialog end),
         buttons = {
             {
                 nudge(start_prev, 0, -1),
@@ -226,7 +237,7 @@ function PersistentPopup.showAdjust(fl, item)
                     text = Popup.labelled(GLYPH_BACK, _("Back")),
                     callback = function()
                         UIManager:close(dialog)
-                        PersistentPopup.show(fl, item)
+                        MarkerPopup.show(fl)
                     end,
                 },
                 {
@@ -244,9 +255,9 @@ end
 
 -- "More" sub-dialog ------------------------------------------------------
 
-function PersistentPopup.showMore(fl, item)
+function MarkerPopup.showMore(fl)
     local ui = fl.ui
-    if not fl.bridge:findItemIndex(item) then
+    if not fl.bridge:getMarkerItem() then
         return
     end
     local dialog
@@ -255,45 +266,56 @@ function PersistentPopup.showMore(fl, item)
     end
 
     dialog = ButtonDialog:new{
-        name = "focusline_persistent_more",
-        anchor = makeAnchor(fl, item, function() return dialog end),
+        name = "focusline_marker_more",
+        anchor = makeAnchor(fl, function() return dialog end),
         buttons = {
             {
                 {
                     text = Popup.labelled(GLYPH_ADJUST, _("Adjust")),
                     callback = function()
                         close()
-                        PersistentPopup.showAdjust(fl, item)
+                        MarkerPopup.showAdjust(fl)
                     end,
                 },
                 {
-                    text = _("Details"),
+                    text = Popup.labelled(GLYPH_REMOVE, _("Delete")),
                     callback = function()
                         close()
-                        local index = fl.bridge:findItemIndex(item)
-                        if index then
-                            ui.bookmark:showBookmarkDetails(index)
-                        end
+                        fl:removeMarker()
                     end,
                 },
             },
             {
                 {
+                    text = _("Details"),
+                    callback = function()
+                        close()
+                        local index = fl.bridge:getMarkerIndex()
+                        if index then
+                            ui.bookmark:showBookmarkDetails(index)
+                        end
+                    end,
+                },
+                {
+                    -- The stock dialog's "…" button: copy, dictionary,
+                    -- translate, search, etc. for the marked text.
                     text = _("Text actions…"),
                     callback = function()
                         close()
-                        local index = fl.bridge:findItemIndex(item)
+                        local index, item = fl.bridge:getMarkerIndex()
                         if index then
                             ui.highlight.selected_text = util.tableDeepCopy(item)
                             ui.highlight:onShowHighlightMenu(index)
                         end
                     end,
                 },
+            },
+            {
                 {
                     text = Popup.labelled(GLYPH_BACK, _("Back")),
                     callback = function()
                         close()
-                        PersistentPopup.show(fl, item)
+                        MarkerPopup.show(fl)
                     end,
                 },
             },
@@ -303,4 +325,4 @@ function PersistentPopup.showMore(fl, item)
     return dialog
 end
 
-return PersistentPopup
+return MarkerPopup

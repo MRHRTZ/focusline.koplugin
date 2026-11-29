@@ -55,7 +55,7 @@ local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 local util = require("util")
-local Templates = require("lib/templates")
+local Templates = require("focusline/lib/templates")
 
 -- No default note: the marker should be a plain highlight unless the user
 -- adds their own note via the stock highlight-edit dialog's "Note" button

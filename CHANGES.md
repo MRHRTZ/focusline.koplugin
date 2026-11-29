@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.1
+
+### Hardening
+
+- Focusline's `lib/` and `ui/` modules now live under their own
+  `focusline/` subfolder inside the plugin (e.g. `focusline/lib/settings.lua`
+  instead of `lib/settings.lua`), and every internal `require(...)` was
+  updated to match. KOReader puts every enabled plugin's folder on one
+  shared Lua module search path, so a bare name like `lib/settings` could in
+  principle collide with an identically-named file from another installed
+  plugin and load the wrong one. This closes that latent risk for Focusline.
+- This is a defensive change, not a confirmed fix for a specific bug: it was
+  made while investigating a report of Focusline's "Focusline reading
+  marker" entry disappearing from the Typeset menu after updating the
+  plugin through a community plugin-manager. The investigation did not
+  reproduce a module collision, and on the affected device simply
+  **restarting KOReader** made the menu entry reappear, which points at
+  KOReader (or the plugin-manager) not re-scanning the plugin list until a
+  full restart, rather than at Focusline itself.
+- **If the "Focusline reading marker" entry is missing from Typeset after
+  installing or updating via a plugin manager, try fully restarting
+  KOReader first** - that alone has resolved it for at least one reporter.
+
 ## 0.3.0
 
 ### Persistent highlights

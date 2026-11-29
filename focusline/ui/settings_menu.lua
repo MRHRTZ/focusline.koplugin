@@ -18,12 +18,12 @@ local ffiutil = require("ffi/util")
 local _ = require("gettext")
 local T = ffiutil.template
 
-local ColorPicker = require("ui/color_picker")
-local Colors = require("lib/colors")
-local Pickers = require("ui/template_picker")
+local ColorPicker = require("focusline/ui/color_picker")
+local Colors = require("focusline/lib/colors")
+local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
-local Templates = require("lib/templates")
+local Templates = require("focusline/lib/templates")
 
 local SettingsMenu = {}
 

@@ -28,7 +28,7 @@ boundaries fine. the marker/auto-advance layer is responsible for turning
 the page and re-anchoring with `getFirstUnitOnPage`/`getLastUnitOnPage`.
 --]]--
 
-local SentenceRules = require("lib/segmenter/sentence_rules")
+local SentenceRules = require("focusline/lib/segmenter/sentence_rules")
 local logger = require("logger")
 
 local PagingSegmenter = {}

@@ -24,7 +24,7 @@ glued onto the first sentence of the paragraph below it - see
 `SentenceRules.isBlockBreak`.
 --]]--
 
-local SentenceRules = require("lib/segmenter/sentence_rules")
+local SentenceRules = require("focusline/lib/segmenter/sentence_rules")
 local logger = require("logger")
 
 local RollingSegmenter = {}

@@ -51,7 +51,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Screen = Device.screen
 
-local Colors = require("lib/colors")
+local Colors = require("focusline/lib/colors")
 
 local SWATCH_H = Screen:scaleBySize(52)
 local SWATCH_GAP = Screen:scaleBySize(12)
