@@ -30,6 +30,18 @@ local logger = require("logger")
 local RollingSegmenter = {}
 RollingSegmenter.__index = RollingSegmenter
 
+-- "sentence" and "clause" ("Sentence (until comma)") share every bit of
+-- sentence-walking logic here; the only difference is whether a comma also
+-- counts as terminal (see lib/segmenter/sentence_rules.lua). "word" is the
+-- only granularity that does NOT walk sentences at all.
+local function isSentenceLike(granularity)
+    return granularity == "sentence" or granularity == "clause"
+end
+
+local function stopAtComma(granularity)
+    return granularity == "clause"
+end
+
 -- Walking forward/backward over an entire book should never infinite-loop,
 -- but cap it defensively (a single sentence/paragraph longer than this is
 -- not realistic, and this bounds worst-case cost if some edge case feeds
@@ -81,7 +93,7 @@ end
 -- the very start of the document if none is found). Mirrors
 -- PagingSegmenter:_sentenceStartContaining, word-start xpointers instead of
 -- (line,word) indices.
-function RollingSegmenter:_sentenceStartContaining(xp)
+function RollingSegmenter:_sentenceStartContaining(xp, stop_at_comma)
     local document = self.ui.document
     local cur = xp
     local guard = 0
@@ -96,7 +108,7 @@ function RollingSegmenter:_sentenceStartContaining(xp)
             -- started walking from) is where any terminal punctuation
             -- actually lives (see the comment in _sentenceUnitFrom).
             local gap = document:getTextFromXPointers(prev_unit.pos1, cur) or ""
-            if SentenceRules.isTerminalGap(gap, prev_unit.text)
+            if SentenceRules.isTerminalGap(gap, prev_unit.text, stop_at_comma)
                 or self:_isBlockBreakBetween(prev_unit, self:_wordUnitAt(cur)) then
                 -- The sentence starts at the word right after this terminal
                 -- one, i.e. back where we started walking from this
@@ -114,7 +126,7 @@ end
 -- Walk forward from `pos0` (the start of the first word of the sentence)
 -- accumulating words until a terminal word is found or the document ends.
 -- Mirrors PagingSegmenter:_sentenceUnitFrom.
-function RollingSegmenter:_sentenceUnitFrom(pos0)
+function RollingSegmenter:_sentenceUnitFrom(pos0, stop_at_comma)
     local document = self.ui.document
     local unit = self:_wordUnitAt(pos0)
     if not unit then
@@ -137,7 +149,7 @@ function RollingSegmenter:_sentenceUnitFrom(pos0)
         -- the paragraph under it, two list items, ...), punctuation or not -
         -- see _isBlockBreakBetween below.
         local gap = document:getTextFromXPointers(unit.pos1, next_start) or ""
-        if SentenceRules.isTerminalGap(gap, unit.text) then
+        if SentenceRules.isTerminalGap(gap, unit.text, stop_at_comma) then
             break
         end
         local next_unit = self:_wordUnitAt(next_start)
@@ -156,14 +168,16 @@ function RollingSegmenter:_sentenceUnitFrom(pos0)
 end
 
 -- Current unit (word or sentence) containing / starting at `anchor_xp`.
--- `granularity` is "word" or "sentence".
+-- `granularity` is "word", "sentence", or "clause" (sentence, but also
+-- stops at a comma).
 function RollingSegmenter:getUnitAt(anchor_xp, granularity)
     if not anchor_xp then
         return nil
     end
-    if granularity == "sentence" then
-        local sentence_start = self:_sentenceStartContaining(anchor_xp)
-        return self:_sentenceUnitFrom(sentence_start)
+    if isSentenceLike(granularity) then
+        local comma = stopAtComma(granularity)
+        local sentence_start = self:_sentenceStartContaining(anchor_xp, comma)
+        return self:_sentenceUnitFrom(sentence_start, comma)
     else
         return self:_wordUnitAt(anchor_xp)
     end
@@ -240,8 +254,8 @@ function RollingSegmenter:getFirstUnitOnScreen(granularity)
     if not word_start then
         return nil
     end
-    if granularity == "sentence" then
-        return self:_sentenceUnitFrom(word_start)
+    if isSentenceLike(granularity) then
+        return self:_sentenceUnitFrom(word_start, stopAtComma(granularity))
     else
         return self:_wordUnitAt(word_start)
     end
@@ -255,7 +269,7 @@ function RollingSegmenter:nextUnit(unit, granularity)
     if not unit then
         return nil
     end
-    if granularity == "sentence" then
+    if isSentenceLike(granularity) then
         -- Jump past the end of the current sentence to the next word start,
         -- which is exactly the start of the next sentence - no need to walk
         -- backward again.
@@ -266,7 +280,7 @@ function RollingSegmenter:nextUnit(unit, granularity)
         if not document:isXPointerInCurrentPage(next_word_start) then
             return nil -- caller handles page turn
         end
-        return self:_sentenceUnitFrom(next_word_start)
+        return self:_sentenceUnitFrom(next_word_start, stopAtComma(granularity))
     else
         local next_word_start = document:getNextVisibleWordStart(unit.pos0)
         if not next_word_start or next_word_start == unit.pos0 then
@@ -291,12 +305,13 @@ function RollingSegmenter:prevUnit(unit, granularity)
     if not document:isXPointerInCurrentPage(prev_word_start) then
         return nil
     end
-    if granularity == "sentence" then
+    if isSentenceLike(granularity) then
         -- prev_word_start now sits inside (or at the end of) the previous
         -- sentence; find the start of whichever sentence contains it, then
         -- build its full span.
-        local prev_sentence_start = self:_sentenceStartContaining(prev_word_start)
-        return self:_sentenceUnitFrom(prev_sentence_start)
+        local comma = stopAtComma(granularity)
+        local prev_sentence_start = self:_sentenceStartContaining(prev_word_start, comma)
+        return self:_sentenceUnitFrom(prev_sentence_start, comma)
     else
         return self:_wordUnitAt(prev_word_start)
     end

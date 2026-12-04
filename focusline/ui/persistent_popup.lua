@@ -55,7 +55,10 @@ local SwatchGrid = require("focusline/ui/swatch_grid")
 local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
+local WeightPicker = Pickers.WeightPicker
+local Templates = require("focusline/lib/templates")
 local CustomColorDialog = require("focusline/ui/custom_color_dialog")
+local NoteEditor = require("focusline/ui/note_editor")
 
 local GLYPH_NOTE = "\u{F040}" -- pencil
 local GLYPH_STYLE = "\u{F1FC}" -- paint brush
@@ -73,7 +76,6 @@ end
 -- Main popup -------------------------------------------------------------
 
 function PersistentPopup.show(fl, item)
-    local ui = fl.ui
     if not fl.bridge:findItemIndex(item) then
         return
     end
@@ -93,10 +95,9 @@ function PersistentPopup.show(fl, item)
                     text = Popup.labelled(GLYPH_NOTE, _("Note")),
                     callback = function()
                         close()
-                        local index = fl.bridge:findItemIndex(item)
-                        if index then
-                            ui.highlight:editNote(index)
-                        end
+                        NoteEditor.open(fl, function()
+                            return fl.bridge:findItemIndex(item) and item or nil
+                        end)
                     end,
                 },
                 {
@@ -120,6 +121,16 @@ function PersistentPopup.show(fl, item)
                                     current_edge_image_id = fl:getPersistentEdgeImageId(item),
                                     on_pick = function(edge_image)
                                         fl:onPersistentEdgeImageChanged(item, edge_image)
+                                    end,
+                                })
+                            end,
+                            function()
+                                WeightPicker.show(fl.settings, {
+                                    current_weight_id = fl:getPersistentWeightId(item),
+                                    style = Templates.getStyleById(fl:getPersistentStyleId(item)),
+                                    color = Colors.drawColor(item.color),
+                                    on_pick = function(weight)
+                                        fl:onPersistentWeightChanged(item, weight)
                                     end,
                                 })
                             end

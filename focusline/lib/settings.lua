@@ -42,8 +42,9 @@ local function sameList(a, b)
 end
 
 local GLOBAL_DEFAULTS = {
-    granularity = "sentence", -- "word" | "sentence"
+    granularity = "sentence", -- "word" | "sentence" | "clause" (sentence, but also stops at a comma)
     style_id = "box",
+    weight_id = "medium", -- lib/templates.lua's Templates.WEIGHTS: "thin" | "medium" | "bold"
     edge_image_enabled = false,
     edge_image_id = "edge_star",
     color_name = Colors.DEFAULT, -- a lib/colors.lua palette id, or a stock KOReader color name
@@ -58,12 +59,16 @@ local GLOBAL_DEFAULTS = {
     notification = true,
     edge_images = nil, -- user-imported edge images get appended here (see lib/templates.lua)
     custom_color_hex = nil, -- nil = the reader never picked a custom color yet (see lib/colors.lua's Colors.CUSTOM_DEFAULT_HEX)
+    drawing_pen_color_id = "pen_black", -- last-used pen color in the drawing canvas (lib/colors.lua's Colors.PEN_PALETTE), global, not per-document
+    drawing_pen_size_id = "medium", -- last-used pen size in the drawing canvas (ui/drawing_canvas.lua's PEN_SIZES: "thin" | "medium" | "bold")
+    drawing_custom_pen_hex = nil, -- nil = the reader never picked a custom pen color yet
 }
 
 local DOC_DEFAULTS = {
     enabled = false,
     granularity = nil, -- nil = use global default
     style_id = nil, -- nil = use global default
+    weight_id = nil, -- nil = use global default
     edge_image_id = nil, -- nil = use global default
     edge_image_enabled = nil, -- nil = use global default
     resume_enabled = nil, -- nil = use global default
@@ -201,6 +206,41 @@ function Settings:setCustomColorHex(hex)
     Colors.registerCustom(hex)
 end
 
+-- Drawing canvas pen (ui/drawing_canvas.lua) -----------------------------
+-- Global only (not per-document): the reader's last-used pen color/size
+-- should follow them from book to book, the same way the marker's own
+-- color/style defaults do.
+
+function Settings:getDrawingPenColorId()
+    return self:getGlobal("drawing_pen_color_id") or GLOBAL_DEFAULTS.drawing_pen_color_id
+end
+
+function Settings:setDrawingPenColorId(value)
+    self:setGlobal("drawing_pen_color_id", value)
+end
+
+function Settings:getDrawingPenSizeId()
+    return self:getGlobal("drawing_pen_size_id") or GLOBAL_DEFAULTS.drawing_pen_size_id
+end
+
+function Settings:setDrawingPenSizeId(value)
+    self:setGlobal("drawing_pen_size_id", value)
+end
+
+-- A hex code the reader typed in for the pen's "Custom color" swatch,
+-- mirroring Colors.CUSTOM_ID's handling above but kept separate: the pen's
+-- custom color and the marker's custom color are independent choices. Unlike
+-- the marker's custom color, this never needs registering into
+-- `Blitbuffer.HIGHLIGHT_COLORS` - the pen paints raw pixels into the
+-- drawing's own blitbuffer, never a named highlight color.
+function Settings:getDrawingCustomPenHex()
+    return self:getGlobal("drawing_custom_pen_hex")
+end
+
+function Settings:setDrawingCustomPenHex(hex)
+    self:setGlobal("drawing_custom_pen_hex", hex)
+end
+
 function Settings:getStyleId()
     return self:getDoc("style_id") or self:getGlobal("style_id")
 end
@@ -210,6 +250,18 @@ function Settings:setStyleId(value, doc_only)
         self:setDoc("style_id", value)
     else
         self:setGlobal("style_id", value)
+    end
+end
+
+function Settings:getLineWeightId()
+    return self:getDoc("weight_id") or self:getGlobal("weight_id")
+end
+
+function Settings:setLineWeightId(value, doc_only)
+    if doc_only then
+        self:setDoc("weight_id", value)
+    else
+        self:setGlobal("weight_id", value)
     end
 end
 

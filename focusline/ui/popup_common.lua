@@ -10,6 +10,7 @@ duplicated (or, worse, drifting apart) between the two files.
     Popup.labelled(glyph, text)              -- "glyph  text" button label
     Popup.makeAnchor(fl, get_index, get_dialog) -- ButtonDialog `anchor` fn
     Popup.buildHeader(width, dialog, title, on_close) -- title row + close (X)
+    Popup.buildTitleRow(width, title, right_widget)   -- title row + any widget
 --]]--
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -104,8 +105,14 @@ function Popup.buildHeader(width, dialog, title, on_close)
         show_parent = dialog,
         callback = on_close,
     }
-    local height = close_button:getSize().h
-    local dimen = Geom:new{ w = width, h = height }
+    return Popup.buildTitleRow(width, title, close_button)
+end
+
+-- `title` on the left, `right_widget` (any widget; it sets the row's height)
+-- on the right.
+function Popup.buildTitleRow(width, title, right_widget)
+    local right_size = right_widget:getSize()
+    local dimen = Geom:new{ w = width, h = right_size.h }
     return OverlapGroup:new{
         dimen = dimen:copy(),
         -- The two containers below already mirror themselves for RTL UIs;
@@ -117,26 +124,26 @@ function Popup.buildHeader(width, dialog, title, on_close)
                 text = title,
                 face = Font:getFace("x_smalltfont"),
                 bold = true,
-                max_width = width - close_button:getSize().w,
+                max_width = width - right_size.w,
             },
         },
         RightContainer:new{
             dimen = dimen:copy(),
-            close_button,
+            right_widget,
         },
     }
 end
 
--- Small "Style" / "Edge Image" chooser shown when the popup's "Style" button
--- is tapped, in front of the two existing pickers
--- (ui/template_picker.lua's StylePicker/EdgeImagePicker) - these remain two
--- separate catalogs/dialogs (see that file's doc comment), this is just a
--- one-tap fork in front of them so both are reachable from a single button
--- on the popup's main row.
+-- Small "Style" / "Edge Image" / "Weight" chooser shown when the popup's
+-- "Style" button is tapped, in front of the three existing pickers
+-- (ui/template_picker.lua's StylePicker/EdgeImagePicker/WeightPicker) - these
+-- remain three separate catalogs/dialogs (see that file's doc comment), this
+-- is just a one-tap fork in front of them so all three are reachable from a
+-- single button on the popup's main row.
 --
--- on_style()/on_edge_image() are called after this chooser has already
--- closed itself; the caller opens whichever picker was chosen.
-function Popup.showStyleOrEdgeImage(on_style, on_edge_image)
+-- on_style()/on_edge_image()/on_weight() are called after this chooser has
+-- already closed itself; the caller opens whichever picker was chosen.
+function Popup.showStyleOrEdgeImage(on_style, on_edge_image, on_weight)
     local dialog
     dialog = ButtonDialog:new{
         title = _("Change look"),
@@ -154,6 +161,13 @@ function Popup.showStyleOrEdgeImage(on_style, on_edge_image)
                     callback = function()
                         UIManager:close(dialog)
                         on_edge_image()
+                    end,
+                },
+                {
+                    text = _("Weight"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        on_weight()
                     end,
                 },
             },

@@ -23,6 +23,7 @@ local Colors = require("focusline/lib/colors")
 local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
+local WeightPicker = Pickers.WeightPicker
 local Templates = require("focusline/lib/templates")
 
 local SettingsMenu = {}
@@ -40,6 +41,8 @@ end
 local GRANULARITIES = {
     { id = "word", label = _("Word") },
     { id = "sentence", label = _("Sentence") },
+    { id = "clause", label = _("Sentence (until comma)"),
+        help = _("Like Sentence, but the marker also stops at every comma, so it moves in shorter steps through long sentences.") },
 }
 
 local function granularitySubItems(fl)
@@ -48,6 +51,7 @@ local function granularitySubItems(fl)
         table.insert(items, {
             text = g.label,
             radio = true,
+            help_text = g.help,
             checked_func = function()
                 return fl.settings:getGranularity() == g.id
             end,
@@ -258,6 +262,25 @@ function SettingsMenu.build(fl)
                         color = Colors.drawColor(settings:getColorName()),
                         on_pick = function(style)
                             fl:onStyleChanged(style)
+                            refreshMenu(touchmenu_instance)
+                        end,
+                    })
+                end,
+            },
+            {
+                text_func = function()
+                    local weight = Templates.getWeightById(settings:getLineWeightId())
+                    return T(_("Weight: %1"), weight.label)
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local weight = Templates.getWeightById(settings:getLineWeightId())
+                    WeightPicker.show(settings, {
+                        current_weight_id = weight.id,
+                        style = Templates.getStyleById(settings:getStyleId()),
+                        color = Colors.drawColor(settings:getColorName()),
+                        on_pick = function(picked_weight)
+                            fl:onWeightChanged(picked_weight)
                             refreshMenu(touchmenu_instance)
                         end,
                     })

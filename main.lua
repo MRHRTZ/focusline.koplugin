@@ -19,6 +19,7 @@ local AutoAdvance = require("focusline/lib/autoadvance")
 local Capability = require("focusline/lib/capability")
 local Colors = require("focusline/lib/colors")
 local Draw = require("focusline/lib/draw")
+local Drawings = require("focusline/lib/drawings")
 local Marker = require("focusline/lib/marker")
 local Resume = require("focusline/lib/resume")
 local Settings = require("focusline/lib/settings")
@@ -128,14 +129,15 @@ end
 -- image + color, composed - see lib/templates.lua's Templates.resolve).
 function Focusline:_resolveTemplate()
     return Templates.resolve(self.settings, self.settings:getStyleId(), self:_currentEdgeImageId(),
-        self.settings:getColorName())
+        self.settings:getColorName(), self.settings:getLineWeightId())
 end
 
 -- Called by lib/draw.lua's patched ReaderView:drawHighlightRect. Must return
--- the composite catalog view (style_kind/edge_icon/edge_position), not the
--- resolved {id,drawer,color} tuple.
+-- the composite catalog view (style_kind/edge_icon/edge_position/
+-- weight_scale), not the resolved {id,drawer,color,weight_id} tuple.
 function Focusline:getCurrentTemplate()
-    return Templates.resolveComposite(self.settings, self.settings:getStyleId(), self:_currentEdgeImageId())
+    return Templates.resolveComposite(self.settings, self.settings:getStyleId(), self:_currentEdgeImageId(),
+        self.settings:getLineWeightId())
 end
 
 -- Marker lifecycle ------------------------------------------------------
@@ -333,6 +335,11 @@ function Focusline:onColorChanged(color_name)
     self:_refreshMarkerStyle()
 end
 
+function Focusline:onWeightChanged(weight)
+    self.settings:setLineWeightId(weight.id, true)
+    self:_refreshMarkerStyle()
+end
+
 -- Marker edits made OUTSIDE Focusline's own UI -----------------------------
 --
 -- Tapping the marker opens Focusline's popup, which routes every change
@@ -342,15 +349,29 @@ end
 -- `item.drawer` directly and then fire AnnotationsModified. Adopt such an
 -- edit into the settings so the menu's "Style:" / "Color:" rows never
 -- disagree with what is on the page.
+--
+-- This is also where a deleted highlight's drawing file is removed (see
+-- lib/drawings.lua): every way of deleting one - Focusline's popups, turning
+-- Focusline off, the end of the book, KOReader's own highlight dialog and
+-- bookmark list - announces it here with a negative `index_modified`. The
+-- one delete that is not a deletion is the first half of a marker move,
+-- whose drawing is carried onto the re-inserted item.
 function Focusline:onAnnotationsModified(items)
     local item = type(items) == "table" and items[1]
-    if type(item) ~= "table" or not item.focusline_marker then
+    if type(item) ~= "table" then
         return
     end
-    if items.index_modified then
-        return -- the marker being added/removed (i.e. moved): never a restyle
+    local index_modified = items.index_modified
+    if index_modified then
+        if index_modified < 0 and item.focusline_drawing
+            and not self.bridge:isMovingMarker() then
+            Drawings.remove(self.ui, item.focusline_drawing)
+        end
+        return -- an item being added/removed (the marker: moved): never a restyle
     end
-    self:_adoptMarkerStyle(item)
+    if item.focusline_marker then
+        self:_adoptMarkerStyle(item)
+    end
 end
 
 -- Make the settings agree with the look the marker item actually has, then
@@ -452,13 +473,27 @@ function Focusline:getPersistentStyleId(item)
     return item.drawer
 end
 
+-- The weight id a persistent highlight's OWN (frozen) template decodes to
+-- (nil if it was saved at Medium, the default - see Templates.resolve's
+-- weight_applies/DEFAULT_WEIGHT_ID check), for pre-selecting the right row
+-- when ui/persistent_popup.lua opens the weight picker - mirrors
+-- getPersistentStyleId()/getPersistentEdgeImageId() above.
+function Focusline:getPersistentWeightId(item)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    if not persistent_id then
+        return nil -- stock drawer: weight never applies
+    end
+    local _, _, weight_id = Templates.decomposeId(persistent_id)
+    return weight_id
+end
+
 -- Restyle one persistent highlight in place (no move), keeping its CURRENT
--- edge image and swapping only the style - mirrors onStyleChanged(), but for
--- an explicit item rather than the tracked marker.
+-- edge image and weight and swapping only the style - mirrors
+-- onStyleChanged(), but for an explicit item rather than the tracked marker.
 function Focusline:onPersistentStyleChanged(item, style)
     local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
-    local _, edge_id = Templates.decomposeId(persistent_id)
-    local template = Templates.resolve(self.settings, style.id, edge_id, item.color)
+    local _, edge_id, weight_id = Templates.decomposeId(persistent_id)
+    local template = Templates.resolve(self.settings, style.id, edge_id, item.color, weight_id)
     self.bridge:restylePersistentHighlight(item, template)
 end
 
@@ -477,21 +512,23 @@ function Focusline:getPersistentEdgeImageId(item)
 end
 
 -- Restyle one persistent highlight in place (no move), keeping its CURRENT
--- style and swapping only the edge image - mirrors onEdgeImageChanged(), but
--- for an explicit item rather than the tracked marker. `edge_image` may be
--- the "None" pseudo-entry (Templates.EDGE_NONE_ID), same as
--- onEdgeImageChanged().
+-- style and weight and swapping only the edge image - mirrors
+-- onEdgeImageChanged(), but for an explicit item rather than the tracked
+-- marker. `edge_image` may be the "None" pseudo-entry
+-- (Templates.EDGE_NONE_ID), same as onEdgeImageChanged().
 function Focusline:onPersistentEdgeImageChanged(item, edge_image)
     local style_id = self:getPersistentStyleId(item)
+    local weight_id = self:getPersistentWeightId(item)
     local edge_id = edge_image.id ~= Templates.EDGE_NONE_ID and edge_image.id or nil
-    local template = Templates.resolve(self.settings, style_id, edge_id, item.color)
+    local template = Templates.resolve(self.settings, style_id, edge_id, item.color, weight_id)
     self.bridge:restylePersistentHighlight(item, template)
 end
 
--- Restyle one persistent highlight's color in place - mirrors
--- onColorChanged(), but for an explicit item. Keeps its current style/edge
--- image untouched.
-function Focusline:onPersistentColorChanged(item, color_id)
+-- Restyle one persistent highlight in place (no move), keeping its CURRENT
+-- style and edge image and swapping only the weight - mirrors
+-- onWeightChanged(), but for an explicit item rather than the tracked
+-- marker.
+function Focusline:onPersistentWeightChanged(item, weight)
     local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
     local style_id, edge_id
     if persistent_id then
@@ -499,7 +536,22 @@ function Focusline:onPersistentColorChanged(item, color_id)
     else
         style_id = item.drawer -- stock drawer name doubling as style id
     end
-    local template = Templates.resolve(self.settings, style_id, edge_id, color_id)
+    local template = Templates.resolve(self.settings, style_id, edge_id, item.color, weight.id)
+    self.bridge:restylePersistentHighlight(item, template)
+end
+
+-- Restyle one persistent highlight's color in place - mirrors
+-- onColorChanged(), but for an explicit item. Keeps its current style/edge
+-- image/weight untouched.
+function Focusline:onPersistentColorChanged(item, color_id)
+    local persistent_id = Templates.decodePersistentTemplateId(item.drawer)
+    local style_id, edge_id, weight_id
+    if persistent_id then
+        style_id, edge_id, weight_id = Templates.decomposeId(persistent_id)
+    else
+        style_id = item.drawer -- stock drawer name doubling as style id
+    end
+    local template = Templates.resolve(self.settings, style_id, edge_id, color_id, weight_id)
     self.bridge:restylePersistentHighlight(item, template)
 end
 

@@ -20,12 +20,14 @@ stopped.
 
 ## Features
 
-- **Marks one sentence or one word at a time**, and follows you through the
-  book.
+- **Marks one sentence, one clause (a sentence up to the next comma), or one
+  word at a time**, and follows you through the book.
 - **17 styles**, from plain and understated to decorative: Box, Border,
   Pinned, a plain Underline, four underline variants (dashed, dotted,
   double, wavy), seven ornamental underlines (diamonds, flourish, leaves,
-  scroll, flower, bow, quill), Strikethrough and Invert.
+  scroll, flower, bow, quill), Strikethrough and Invert. Every style but
+  Invert (which draws no line) can be set to **Thin, Medium or Bold**
+  weight.
 - **Seven soft colors, plus a custom color** you pick yourself with a
   visual hue/shade picker: Muted Rose, Sage, Soft Apricot, Dusty Blue, Muted
   Gold, Lavender, Powder Cyan and Custom color.
@@ -40,7 +42,8 @@ stopped.
   it only moves when you tell it to.
 - **Can move on its own**, either at a steady interval you set, or
   automatically timed to how long each sentence takes to read.
-- **Tap the marker** to change its color or style, or to write a note on it.
+- **Tap the marker** to change its color or style, or to add a note: typed
+  text, or a freehand drawing with its own color, size and eraser.
 - **Lock the marker in place** to turn its current spot into its own
   independent highlight, with its own note and style, while the live marker
   carries on moving. Keep as many as you like.
@@ -157,9 +160,15 @@ Tap the marker itself. A small window opens:
 - **Colors**: tap one and the marker changes straight away. The last swatch
   is **Custom color**: tap it to pick any shade with a visual hue/saturation
   picker, applied as soon as you tap Apply.
-- **Note**: write a note on the marked sentence.
-- **Style**: choose **Style** (one of the 17 styles) or **Edge Image** (the
-  small picture, or turn it off with its **None** row).
+- **Note**: add a note to the marked sentence, either typed **Text** or a
+  freehand **Drawing** (sketch with a finger, a stylus or the mouse). The
+  canvas has its own small toolbar: **Color** (a few pen colors, plus a
+  **Custom color** picker), **Size** (Thin, Medium or Bold), and an
+  **Eraser** toggle. A sentence can have both: **Swap Drawing** and
+  **Swap Text** switch between them without deleting either.
+- **Style**: choose **Style** (one of the 17 styles), **Edge Image** (the
+  small picture, or turn it off with its **None** row), or **Weight** (how
+  thick the lines are: Thin, Medium or Bold).
 - **Lock**: freezes the marker's current spot into a brand new, independent
   persistent highlight, with its own note, style and color. The live marker
   keeps moving as usual; the persistent highlight stays right where it was
@@ -180,8 +189,9 @@ Everything else is in the Focusline menu:
 | Menu entry | What it does |
 | --- | --- |
 | Enable for this book | Turns the marker on or off for the book you are reading. |
-| Granularity | Mark a whole sentence or a single word. |
+| Granularity | Mark a whole sentence, a sentence up to the next comma, or a single word. |
 | Style | How the marker is drawn. |
+| Weight | How thick the marker's lines are: Thin, Medium or Bold. |
 | Edge image (decorative icon) | Shows or hides the small picture beside the marked line. |
 | Edge image | Which picture to show. **Import PNG/SVG…** lets you use your own. |
 | Color | The color of the marker. |
@@ -202,6 +212,9 @@ Everything else is in the Focusline menu:
 - Persistent highlights (made with **Lock**) are separate, ordinary
   highlights too: as many as you like, each with its own note, shown in the
   bookmark list, and unaffected by the marker or by turning Focusline off.
+- Drawing notes are saved as pictures in a `focusline_drawings` folder next
+  to the book's other KOReader data. They are not shown in the bookmark list
+  or in exports, and are left behind if KOReader moves or copies the book.
 - On a black-and-white screen the colors show as shades of gray. The names
   on the color buttons tell you which is which.
 

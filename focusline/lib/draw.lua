@@ -35,28 +35,28 @@ local Draw = {}
 -- switching stock highlight settings never silently changes the marker's
 -- look.
 local BOX_ALPHA = 0.3
-local BOX_BORDER_THICK = Size.line.medium
+local BOX_BORDER_THICK_BASE = Size.line.medium
 
 -- "Pinned" style: a borderless tint (like Box, minus the border) with a
 -- text-selection style handle at each end of the marked text - a vertical
 -- bar capped with a round dot. The handle at the start has its dot on top,
 -- the one at the end has its dot at the bottom.
-local PIN_DOT_R = math.max(3, Screen:scaleBySize(3))
-local PIN_LINE_THICK = Size.line.thick
+local PIN_DOT_R_BASE = math.max(3, Screen:scaleBySize(3))
+local PIN_LINE_THICK_BASE = Size.line.thick
 
 -- Wavy/squiggly underline geometry. KOReader has no native wavy drawer (the
 -- stock "underscore" is a straight line), so this hand-draws one as a
 -- sine-like ripple of thickened pixel columns just under the baseline.
 local WAVE_AMPLITUDE = 2 -- px, peak-to-center vertical travel
 local WAVE_PERIOD = 10 -- px, one full ripple cycle
-local WAVE_THICKNESS = math.max(1, Size.line.thick)
+local WAVE_THICKNESS_BASE = math.max(1, Size.line.thick)
 
 -- Other plain underlines: dashed/dotted/double. All are drawn just under the
 -- baseline, like the stock "underscore".
 local DASH_LEN = Screen:scaleBySize(6)
 local DASH_GAP = Screen:scaleBySize(4)
 local DOT_GAP = Screen:scaleBySize(5)
-local DOT_R = math.max(1, Size.line.thick)
+local DOT_R_BASE = math.max(1, Size.line.thick)
 local DOUBLE_GAP = Screen:scaleBySize(2)
 
 -- Ornament underlines: a thin line with a small drawing (ornaments/*.svg) in
@@ -80,6 +80,59 @@ local ORNAMENT_H_RATIO = 0.5 -- ornament height, as a share of the text line's
 local ORNAMENT_MIN_H = 7 -- px; smaller than this it is only a blot
 local ORNAMENT_LINE_RATIO = 3 / 40 -- line thickness, as a share of the ornament's height
 
+-- Weight (line/box/border thickness - Thin/Medium/Bold, see
+-- lib/templates.lua's Templates.WEIGHTS/getWeightById): every hand-drawn
+-- style's own thickness constant above is a BASE value for "Medium" (scale
+-- 1.0); this scales it by the chosen weight's factor, floored at 1px so no
+-- weight can make a line vanish entirely. `weight_scale` is nil (treated as
+-- 1.0, i.e. Medium) wherever a caller has no weight to give (standalone
+-- previews that don't vary by weight).
+local function weighted(base, weight_scale)
+    return math.max(1, math.floor(base * (weight_scale or 1) + 0.5))
+end
+
+local function boxBorderThick(weight_scale)
+    return weighted(BOX_BORDER_THICK_BASE, weight_scale)
+end
+
+local function pinLineThick(weight_scale)
+    return weighted(PIN_LINE_THICK_BASE, weight_scale)
+end
+
+local function pinDotR(weight_scale)
+    return math.max(3, weighted(PIN_DOT_R_BASE, weight_scale))
+end
+
+local function waveThickness(weight_scale)
+    return weighted(WAVE_THICKNESS_BASE, weight_scale)
+end
+
+local function underlineThick(weight_scale)
+    return weighted(Size.line.thick, weight_scale)
+end
+
+local function doubleThick(weight_scale)
+    return weighted(Size.line.medium, weight_scale)
+end
+
+local function dotR(weight_scale)
+    return weighted(DOT_R_BASE, weight_scale)
+end
+
+-- Stock "Underline"/"Strikethrough" styles, replicated here (see
+-- paintUnderlineStock/paintStrikeoutStock below) only when weight differs
+-- from Medium - their BASE thickness matches KOReader's own
+-- readerview.lua:drawHighlightRect exactly (Size.line.thick for underscore,
+-- Size.line.medium for strikeout), so at Medium weight there would be no
+-- visible difference from the stock drawer this replaces.
+local function stockUnderlineThick(weight_scale)
+    return weighted(Size.line.thick, weight_scale)
+end
+
+local function stockStrikeoutThick(weight_scale)
+    return weighted(Size.line.medium, weight_scale)
+end
+
 -- Set by Draw.install(): absolute path of the plugin folder, where the
 -- ornament files are.
 local plugin_dir
@@ -101,13 +154,14 @@ end
 -- pixel format the target blitbuffer actually uses (gray/RGB16/RGB24/RGB32,
 -- see ffi/blitbuffer.lua's per-type `:set()`), so this needs no gray/color
 -- branching unlike the rect-fill helpers below.
-local function paintWavyUnderline(bb, x, y, w, h, color)
+local function paintWavyUnderline(bb, x, y, w, h, color, weight_scale)
     color = lineColor(color)
-    local baseline = y + h - WAVE_THICKNESS
+    local thick = waveThickness(weight_scale)
+    local baseline = y + h - thick
     for ix = 0, w - 1 do
         local dy = math.floor(WAVE_AMPLITUDE * math.sin((ix / WAVE_PERIOD) * 2 * math.pi) + 0.5)
         local py = baseline + dy
-        for t = 0, WAVE_THICKNESS - 1 do
+        for t = 0, thick - 1 do
             bb:setPixel(x + ix, py + t, color)
         end
     end
@@ -143,25 +197,27 @@ local function circlePainter(bb, color)
 end
 
 -- Paints the translucent-fill + border "Box" style.
-local function paintBox(bb, x, y, w, h, fill_color, is_gray)
+local function paintBox(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
     paintTint(bb, x, y, w, h, fill_color, is_gray, BOX_ALPHA)
     local border_color = is_gray and Blitbuffer.COLOR_GRAY_2 or lineColor(fill_color)
     local paintLine = rectPainter(bb, border_color, is_gray)
-    paintLine(x, y, w, BOX_BORDER_THICK)
-    paintLine(x, y + h - BOX_BORDER_THICK, w, BOX_BORDER_THICK)
-    paintLine(x, y, BOX_BORDER_THICK, h)
-    paintLine(x + w - BOX_BORDER_THICK, y, BOX_BORDER_THICK, h)
+    local thick = boxBorderThick(weight_scale)
+    paintLine(x, y, w, thick)
+    paintLine(x, y + h - thick, w, thick)
+    paintLine(x, y, thick, h)
+    paintLine(x + w - thick, y, thick, h)
 end
 
 -- Paints the "Border" style: Box's outline, with no fill at all - for a mark
 -- that frames the text without tinting it.
-local function paintBorder(bb, x, y, w, h, fill_color, is_gray)
+local function paintBorder(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
     local border_color = is_gray and Blitbuffer.COLOR_GRAY_2 or lineColor(fill_color)
     local paintLine = rectPainter(bb, border_color, is_gray)
-    paintLine(x, y, w, BOX_BORDER_THICK)
-    paintLine(x, y + h - BOX_BORDER_THICK, w, BOX_BORDER_THICK)
-    paintLine(x, y, BOX_BORDER_THICK, h)
-    paintLine(x + w - BOX_BORDER_THICK, y, BOX_BORDER_THICK, h)
+    local thick = boxBorderThick(weight_scale)
+    paintLine(x, y, w, thick)
+    paintLine(x, y + h - thick, w, thick)
+    paintLine(x, y, thick, h)
+    paintLine(x + w - thick, y, thick, h)
 end
 
 -- Paints the "Pinned" style: Box's tint with no border, plus a handle like
@@ -170,13 +226,13 @@ end
 -- bottom). `is_first`/`is_last` say whether this rect is the first/last line
 -- of the marked text: a sentence running over three lines gets one handle at
 -- its very start and one at its very end, not a pair on every line.
-local function paintPinned(bb, x, y, w, h, fill_color, is_gray, is_first, is_last)
+local function paintPinned(bb, x, y, w, h, fill_color, is_gray, is_first, is_last, weight_scale)
     paintTint(bb, x, y, w, h, fill_color, is_gray, BOX_ALPHA)
     local line_color = is_gray and Blitbuffer.COLOR_GRAY_2 or lineColor(fill_color)
     local paintLine = rectPainter(bb, line_color, is_gray)
     local paintDot = circlePainter(bb, line_color)
-    local bar_w = PIN_LINE_THICK
-    local r = PIN_DOT_R
+    local bar_w = pinLineThick(weight_scale)
+    local r = pinDotR(weight_scale)
 
     if is_first then
         -- Just outside the rect, so the bar does not touch the first letter.
@@ -203,10 +259,10 @@ local function paintDashedLine(paintLine, x, y, w, thick)
 end
 
 -- Paints a horizontal dotted line: one small filled circle every DOT_GAP px.
-local function paintDottedLine(paintDot, x, y, w)
-    local ix = DOT_R
+local function paintDottedLine(paintDot, x, y, w, r)
+    local ix = r
     while ix < w do
-        paintDot(x + ix, y, DOT_R)
+        paintDot(x + ix, y, r)
         ix = ix + DOT_GAP
     end
 end
@@ -330,7 +386,17 @@ end
 -- `is_first`/`is_last`: whether this is the first/last line of the marked
 -- text - an "ends" ornament goes where the text starts and where it ends, so
 -- a sentence running over several lines reads as one long divider.
-local function paintOrnamentLine(bb, x, axis_y, w, want_h, color, is_gray, is_first, is_last, spec)
+-- `weight_scale` only ever scales the STRAIGHT LINE segments this paints
+-- (the plain stretch beside/between the ornament artwork, same role as a
+-- plain underline's own thickness) - never the ornament mask itself or its
+-- position. The mask is positioned (`maskTop`) from the UNSCALED thickness
+-- the artwork was drawn to match (ornamentLineThick), which stays the
+-- vertical center of the line regardless of the line's own (possibly
+-- weight-scaled) height, so the mask and the line it continues always meet
+-- cleanly at any weight. Scaling the mask itself would mean re-rendering the
+-- artwork at a different size for every weight, changing its look rather
+-- than just its line thickness.
+local function paintOrnamentLine(bb, x, axis_y, w, want_h, color, is_gray, is_first, is_last, spec, weight_scale)
     local paintLine = rectPainter(bb, color, is_gray)
     local function line(x0, x1, thick)
         if x1 > x0 then
@@ -345,13 +411,14 @@ local function paintOrnamentLine(bb, x, axis_y, w, want_h, color, is_gray, is_fi
     if spec.place == "center" then
         local mask = fitOrnamentMask(spec.file, want_h, w)
         if not mask then
-            line(x, x + w, ornamentLineThick(want_h))
+            line(x, x + w, weighted(ornamentLineThick(want_h), weight_scale))
             return
         end
         local thick = ornamentLineThick(mask:getHeight())
         local mask_x = x + math.floor((w - mask:getWidth()) / 2)
-        line(x, mask_x, thick)
-        line(mask_x + mask:getWidth(), x + w, thick)
+        local line_thick = weighted(thick, weight_scale)
+        line(x, mask_x, line_thick)
+        line(mask_x + mask:getWidth(), x + w, line_thick)
         paintOrnamentMask(bb, mask, mask_x, maskTop(mask, thick), color, is_gray)
         return
     end
@@ -360,13 +427,13 @@ local function paintOrnamentLine(bb, x, axis_y, w, want_h, color, is_gray, is_fi
     local pieces = (is_first and 1 or 0) + (is_last and 1 or 0)
     if pieces == 0 then
         -- A line in the middle of the marked text: just the line.
-        line(x, x + w, ornamentLineThick(ornamentHeight(want_h)))
+        line(x, x + w, weighted(ornamentLineThick(ornamentHeight(want_h)), weight_scale))
         return
     end
     -- Sized on the unflipped piece, so that both ends get the same height.
     local sized = fitOrnamentMask(spec.file, want_h, math.floor(w / pieces))
     if not sized then
-        line(x, x + w, ornamentLineThick(want_h))
+        line(x, x + w, weighted(ornamentLineThick(want_h), weight_scale))
         return
     end
     local piece_h = sized:getHeight()
@@ -383,7 +450,7 @@ local function paintOrnamentLine(bb, x, axis_y, w, want_h, color, is_gray, is_fi
             paintOrnamentMask(bb, mirrored, line_x1, maskTop(mirrored, thick), color, is_gray)
         end
     end
-    line(line_x0, line_x1, thick)
+    line(line_x0, line_x1, weighted(thick, weight_scale))
 end
 
 -- The plain underline kinds below share one shape: something drawn in a thin
@@ -392,49 +459,91 @@ end
 -- other style painter uses, so all of them can sit in one dispatch table
 -- (see HAND_DRAWN_STYLES below) rather than needing their own special case
 -- in both the live drawer and the picker preview.
-local function paintUnderlineDashed(bb, x, y, w, h, fill_color, is_gray)
+local function paintUnderlineDashed(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
     local color = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(fill_color)
-    local thick = Size.line.thick
+    local thick = underlineThick(weight_scale)
     paintDashedLine(rectPainter(bb, color, is_gray), x, y + h - thick, w, thick)
 end
 
-local function paintUnderlineDotted(bb, x, y, w, h, fill_color, is_gray)
+local function paintUnderlineDotted(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
     local color = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(fill_color)
-    paintDottedLine(circlePainter(bb, color), x, y + h - DOT_R - 1, w)
+    local r = dotR(weight_scale)
+    paintDottedLine(circlePainter(bb, color), x, y + h - r - 1, w, r)
 end
 
-local function paintUnderlineDouble(bb, x, y, w, h, fill_color, is_gray)
+local function paintUnderlineDouble(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
     local color = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(fill_color)
-    local thick = Size.line.medium
+    local thick = doubleThick(weight_scale)
     paintDoubleLine(rectPainter(bb, color, is_gray), x, y + h - thick, w, thick)
 end
 
--- A plain `(bb, x, y, w, h, fill_color, is_gray)` wrapper so the wavy
--- underline (whose own paintWavyUnderline() needs no is_gray branching, see
--- its comment) fits the same dispatch table as every other hand-drawn kind.
-local function paintUnderlineWavyStyle(bb, x, y, w, h, fill_color, _is_gray)
-    paintWavyUnderline(bb, x, y, w, h, fill_color)
+-- A plain `(bb, x, y, w, h, fill_color, is_gray, is_first, is_last,
+-- weight_scale)` wrapper so the wavy underline (whose own
+-- paintWavyUnderline() needs no is_gray branching, see its comment) fits the
+-- same dispatch table as every other hand-drawn kind.
+local function paintUnderlineWavyStyle(bb, x, y, w, h, fill_color, _is_gray, _is_first, _is_last, weight_scale)
+    paintWavyUnderline(bb, x, y, w, h, fill_color, weight_scale)
+end
+
+-- Weight-aware replicas of KOReader's OWN "underscore"/"strikeout" drawers
+-- (readerview.lua's drawHighlightRect) - used ONLY when
+-- lib/templates.lua's Templates.resolve routes one of them through
+-- focusline's own drawer (weight differs from Medium, and/or an edge image
+-- is layered on); otherwise these two styles keep being painted by
+-- KOReader's unmodified stock drawer. Position and BASE thickness here
+-- match the stock drawer exactly, so at Medium weight there is no visible
+-- difference switching between the two code paths (e.g. toggling an edge
+-- image on/off on an Underline-styled marker).
+--
+-- `is_paging` (11th positional arg, read only here - every other painter in
+-- HAND_DRAWN_STYLES ignores an 11th argument) mirrors the stock drawer's own
+-- +2px nudge for "strikeout" in paged documents (PDF/DJVU).
+local function paintUnderlineStock(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale)
+    local color = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(fill_color)
+    local thick = stockUnderlineThick(weight_scale)
+    rectPainter(bb, color, is_gray)(x, y + h - 1, w, thick)
+end
+
+local function paintStrikeoutStock(bb, x, y, w, h, fill_color, is_gray, _is_first, _is_last, weight_scale, is_paging)
+    local color = is_gray and Blitbuffer.COLOR_BLACK or lineColor(fill_color)
+    local thick = stockStrikeoutThick(weight_scale)
+    local line_y = y + math.floor(h / 2) + 1 + (is_paging and 2 or 0)
+    rectPainter(bb, color, is_gray)(x, line_y, w, thick)
 end
 
 -- A style painter for one ornament underline: the line runs where the stock
--- underline does, with the ornament centered on it.
+-- underline does, with the ornament centered on it. Weight scales the plain
+-- line either side of the ornament drawing itself (see paintOrnamentLine);
+-- the ornament ARTWORK's own rendered size/line thickness is derived from
+-- its height (ORNAMENT_H_RATIO/ORNAMENT_LINE_RATIO) and does not itself
+-- change with weight, so Bold/Thin only changes the connecting line, not the
+-- ornament's look.
 local function ornamentPainter(spec)
-    return function(bb, x, y, w, h, fill_color, is_gray, is_first, is_last)
+    return function(bb, x, y, w, h, fill_color, is_gray, is_first, is_last, weight_scale)
         local color = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(fill_color)
         local want_h = math.floor(h * ORNAMENT_H_RATIO)
-        paintOrnamentLine(bb, x, y + h - 1, w, want_h, color, is_gray, is_first, is_last, spec)
+        paintOrnamentLine(bb, x, y + h - 1, w, want_h, color, is_gray, is_first, is_last, spec, weight_scale)
     end
 end
 
--- Every focusline style kind that has no stock KOReader drawer, dispatched
--- by `style_kind` - shared by the live `drawHighlightRect` patch below and
--- by `Draw.paintStylePreview`, so the two can never visually diverge. Kinds
--- not listed here (underscore/strikeout/invert) delegate to KOReader's own
--- drawer instead (see Templates.STOCK_KINDS/resolve).
+-- Every focusline style kind dispatched by `style_kind` whenever it is
+-- routed through the "focusline" drawer - shared by the live
+-- `drawHighlightRect` patch below and by `Draw.paintStylePreview`, so the
+-- two can never visually diverge. Most of these have no stock KOReader
+-- drawer at all; "underscore"/"strikeout" DO (and still use it directly,
+-- unlisted here as their OWN style_kind strings, whenever
+-- Templates.resolve keeps their native drawer - no edge image, weight at
+-- Medium) but also need a weight-aware stand-in for when that's not the
+-- case (see paintUnderlineStock/paintStrikeoutStock above and
+-- Templates.resolve's weight_nondefault check). Only "invert" (no line to
+-- thicken) is never in this table and always delegates to KOReader's own
+-- drawer.
 local HAND_DRAWN_STYLES = {
     box = paintBox,
     border = paintBorder,
     pinned = paintPinned,
+    underscore = paintUnderlineStock,
+    strikeout = paintStrikeoutStock,
     underline_wavy = paintUnderlineWavyStyle,
     underline_dashed = paintUnderlineDashed,
     underline_dotted = paintUnderlineDotted,
@@ -552,7 +661,7 @@ local function getIconWidget(plugin_root, icon_relpath, target_h)
 end
 
 local ICON_MIN = 8 -- px; below this an icon is an unreadable smudge
-local ICON_GAP = BOX_BORDER_THICK + Size.padding.small -- icon to text, when there is room
+local ICON_GAP = BOX_BORDER_THICK_BASE + Size.padding.small -- icon to text, when there is room
 local ICON_GAP_TIGHT = math.max(1, Size.border.thin) -- ... and when there is not
 
 -- Loads the edge icon at `want_h`, shrunk if needed so it is no wider than
@@ -727,7 +836,7 @@ function Draw.install(fl)
             if ENDS_MATTER[style_kind] and not persistent_id then
                 is_first, is_last = rectEnds(active and active.marker, rect)
             end
-            painter(bb, x, y, w, h, fill_color, is_gray, is_first, is_last)
+            painter(bb, x, y, w, h, fill_color, is_gray, is_first, is_last, template.weight_scale, self.ui.paging)
             -- These have no stock equivalent, so replicate the stock tail of
             -- drawHighlightRect (note-mark indicators) via the pass-through
             -- hack: a drawer name the original function doesn't recognize
@@ -771,8 +880,12 @@ end
 -- helpers, so the picker's preview and the live marker never visually
 -- diverge.
 
--- `style` is one of Templates.STYLES (has `.kind`).
-function Draw.paintStylePreview(bb, x, y, w, h, style, color)
+-- `style` is one of Templates.STYLES (has `.kind`). `weight_scale` is the
+-- resolved weight's scale factor (Templates.getWeightById(...).scale), or
+-- nil to preview at Medium (1.0) - used by the Style picker so previews
+-- match whichever weight is currently selected elsewhere in the same
+-- picker.
+function Draw.paintStylePreview(bb, x, y, w, h, style, color, weight_scale)
     color = color or Blitbuffer.COLOR_BLACK
     local is_gray = Blitbuffer.isColor8(color)
     local kind = style.kind
@@ -782,30 +895,18 @@ function Draw.paintStylePreview(bb, x, y, w, h, style, color)
         -- On the page the ornament hangs on the line under the text; here
         -- there is no text, so it is shown on its own, in the middle.
         local c = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(color)
-        paintOrnamentLine(bb, x, y + math.floor(h / 2), w, math.floor(h * 0.6), c, is_gray, true, true, ORNAMENTS[kind])
+        paintOrnamentLine(bb, x, y + math.floor(h / 2), w, math.floor(h * 0.6), c, is_gray, true, true, ORNAMENTS[kind], weight_scale)
     elseif painter then
         if kind == "pinned" then
             -- Leave room for the handles, which stand outside the band.
-            local inset_x = PIN_LINE_THICK + PIN_DOT_R
-            local inset_y = 2 * PIN_DOT_R
+            local inset_x = pinLineThick(weight_scale) + pinDotR(weight_scale)
+            local inset_y = 2 * pinDotR(weight_scale)
             x, y, w, h = x + inset_x, y + inset_y, w - 2 * inset_x, h - 2 * inset_y
         end
-        painter(bb, x, y, w, h, color, is_gray, true, true)
-    elseif kind == "underscore" then
-        local c = is_gray and Blitbuffer.COLOR_GRAY_4 or lineColor(color)
-        if is_gray then
-            bb:paintRect(x, y + h - Size.line.thick, w, Size.line.thick, c)
-        else
-            bb:paintRectRGB32(x, y + h - Size.line.thick, w, Size.line.thick, c)
-        end
-    elseif kind == "strikeout" then
-        local c = is_gray and Blitbuffer.COLOR_BLACK or lineColor(color)
-        local line_y = y + math.floor(h / 2)
-        if is_gray then
-            bb:paintRect(x, line_y, w, Size.line.medium, c)
-        else
-            bb:paintRectRGB32(x, line_y, w, Size.line.medium, c)
-        end
+        painter(bb, x, y, w, h, color, is_gray, true, true, weight_scale)
+        -- "underscore"/"strikeout" are now handled by `painter` above
+        -- (paintUnderlineStock/paintStrikeoutStock), not here, so their
+        -- preview reflects weight like every other style's.
     elseif kind == "invert" then
         bb:invertRect(x, y, w, h)
     else

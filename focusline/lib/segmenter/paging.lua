@@ -34,6 +34,18 @@ local logger = require("logger")
 local PagingSegmenter = {}
 PagingSegmenter.__index = PagingSegmenter
 
+-- "sentence" and "clause" ("Sentence (until comma)") share every bit of
+-- sentence-walking logic here; the only difference is whether a comma also
+-- counts as terminal (see lib/segmenter/sentence_rules.lua). "word" is the
+-- only granularity that does NOT walk sentences at all.
+local function isSentenceLike(granularity)
+    return granularity == "sentence" or granularity == "clause"
+end
+
+local function stopAtComma(granularity)
+    return granularity == "clause"
+end
+
 function PagingSegmenter:new(o)
     o = o or {}
     setmetatable(o, self)
@@ -229,11 +241,13 @@ end
 
 -- Extend forward from a word unit's end (i,j) until a terminal word is
 -- found or the page ends; returns the sentence unit starting at (i0,j0).
-function PagingSegmenter:_sentenceUnitFrom(pageno, boxes, i0, j0)
+-- `stop_at_comma` is true for the "clause" granularity (see
+-- lib/segmenter/sentence_rules.lua).
+function PagingSegmenter:_sentenceUnitFrom(pageno, boxes, i0, j0, stop_at_comma)
     local i, j = i0, j0
     while true do
         local word = boxes[i] and boxes[i][j] and boxes[i][j].word
-        if word and SentenceRules.isTerminalWord(word) then
+        if word and SentenceRules.isTerminalWord(word, stop_at_comma) then
             return self:_buildUnit(pageno, boxes, i0, j0, i, j)
         end
         local ni, nj = stepForward(boxes, i, j)
@@ -254,7 +268,7 @@ end
 
 -- Walk backward from (i,j) to find the start of the sentence that contains
 -- it: the word right after the previous terminal word (or page start).
-function PagingSegmenter:_sentenceStartContaining(boxes, i, j)
+function PagingSegmenter:_sentenceStartContaining(boxes, i, j, stop_at_comma)
     local ci, cj = i, j
     while true do
         local pi, pj = stepBackward(boxes, ci, cj)
@@ -268,7 +282,7 @@ function PagingSegmenter:_sentenceStartContaining(boxes, i, j)
             return ci, cj
         end
         local word = boxes[pi][pj].word
-        if word and SentenceRules.isTerminalWord(word) then
+        if word and SentenceRules.isTerminalWord(word, stop_at_comma) then
             -- The sentence starts at the word right after this terminal one.
             local si, sj = stepForward(boxes, pi, pj)
             return si or pi, sj or pj
@@ -283,9 +297,10 @@ function PagingSegmenter:getUnitAt(pageno, i, j, granularity)
     if not boxes then
         return nil
     end
-    if granularity == "sentence" then
-        local si, sj = self:_sentenceStartContaining(boxes, i, j)
-        return self:_sentenceUnitFrom(pageno, boxes, si, sj)
+    if isSentenceLike(granularity) then
+        local comma = stopAtComma(granularity)
+        local si, sj = self:_sentenceStartContaining(boxes, i, j, comma)
+        return self:_sentenceUnitFrom(pageno, boxes, si, sj, comma)
     else
         return self:_wordUnit(pageno, boxes, i, j)
     end
@@ -348,8 +363,8 @@ function PagingSegmenter:getFirstUnitOnPage(pageno, granularity)
     if not i then
         return nil
     end
-    if granularity == "sentence" then
-        return self:_sentenceUnitFrom(pageno, boxes, i, j)
+    if isSentenceLike(granularity) then
+        return self:_sentenceUnitFrom(pageno, boxes, i, j, stopAtComma(granularity))
     else
         return self:_wordUnit(pageno, boxes, i, j)
     end
@@ -364,9 +379,10 @@ function PagingSegmenter:getLastUnitOnPage(pageno, granularity)
     if not i then
         return nil
     end
-    if granularity == "sentence" then
-        local si, sj = self:_sentenceStartContaining(boxes, i, j)
-        return self:_sentenceUnitFrom(pageno, boxes, si, sj)
+    if isSentenceLike(granularity) then
+        local comma = stopAtComma(granularity)
+        local si, sj = self:_sentenceStartContaining(boxes, i, j, comma)
+        return self:_sentenceUnitFrom(pageno, boxes, si, sj, comma)
     else
         return self:_wordUnit(pageno, boxes, i, j)
     end
@@ -386,8 +402,8 @@ function PagingSegmenter:nextUnit(unit, granularity)
     if not ni then
         return nil -- end of page
     end
-    if granularity == "sentence" then
-        return self:_sentenceUnitFrom(unit.page, boxes, ni, nj)
+    if isSentenceLike(granularity) then
+        return self:_sentenceUnitFrom(unit.page, boxes, ni, nj, stopAtComma(granularity))
     else
         return self:_wordUnit(unit.page, boxes, ni, nj)
     end
@@ -406,9 +422,10 @@ function PagingSegmenter:prevUnit(unit, granularity)
     if not pi then
         return nil -- start of page
     end
-    if granularity == "sentence" then
-        local si, sj = self:_sentenceStartContaining(boxes, pi, pj)
-        return self:_sentenceUnitFrom(unit.page, boxes, si, sj)
+    if isSentenceLike(granularity) then
+        local comma = stopAtComma(granularity)
+        local si, sj = self:_sentenceStartContaining(boxes, pi, pj, comma)
+        return self:_sentenceUnitFrom(unit.page, boxes, si, sj, comma)
     else
         return self:_wordUnit(unit.page, boxes, pi, pj)
     end

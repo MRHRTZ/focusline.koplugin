@@ -39,7 +39,14 @@ Schema (edge image entry):
 
 `color` is deliberately part of neither catalog: color is a per-document (or
 global default) user choice, orthogonal to both style and edge image, stored
-separately in settings (`color_name`).
+separately in settings (`color_name`). `weight` (line/box/border thickness -
+Thin/Medium/Bold, see WEIGHTS below) follows the same pattern: orthogonal to
+style/edge image, stored separately (`weight_id`), and applies to every style
+that draws a line - every hand-drawn one (box/border/pinned/underlines) plus
+the two stock-drawer line styles, "Underline" and "Strikethrough" (lib/draw.lua
+paints those itself whenever weight differs from Medium, since KOReader's own
+drawer takes no thickness argument). Only "Invert" (no line at all) and edge
+images ignore weight entirely.
 
 Resolution (`Templates.resolve`/`Templates.resolveComposite`) composes a
 chosen style id + an optional edge image id (nil when the edge-image overlay
@@ -82,6 +89,31 @@ Templates.STYLES = {
 local STYLE_ALIASES = {
     lighten = "box",
 }
+
+-- Weight (line/box/border thickness): a scale factor applied to every
+-- hand-drawn style's own thickness constants (see lib/draw.lua). Orthogonal
+-- to style/edge image (see this file's doc comment above) - a user choice
+-- stored separately in settings (`weight_id`), with a per-document override
+-- the same shape as style_id/edge_image_id.
+Templates.WEIGHTS = {
+    { id = "thin", label = _("Thin"), scale = 0.6 },
+    { id = "medium", label = _("Medium"), scale = 1.0 },
+    { id = "bold", label = _("Bold"), scale = 1.7 },
+}
+Templates.DEFAULT_WEIGHT_ID = "medium"
+
+local WEIGHTS_BY_ID = {}
+for _, w in ipairs(Templates.WEIGHTS) do
+    WEIGHTS_BY_ID[w.id] = w
+end
+
+function Templates.getWeights()
+    return Templates.WEIGHTS
+end
+
+function Templates.getWeightById(id)
+    return WEIGHTS_BY_ID[id] or WEIGHTS_BY_ID[Templates.DEFAULT_WEIGHT_ID]
+end
 
 -- Sentinel returned by ui/template_picker.lua's EdgeImagePicker for its
 -- always-first "None" row - picking it means "no edge image", the same
@@ -213,35 +245,67 @@ end
 -- lib/draw.lua).
 local STOCK_KINDS = { underscore = true, strikeout = true, invert = true }
 
+-- Of the stock kinds, "invert" has no line to thicken (it just flips the
+-- text's colors), so weight never applies to it. "underscore"/"strikeout"
+-- DO draw a line, and the reader expects weight to affect it like every
+-- other line style - but KOReader's own drawer for them takes no thickness
+-- argument, so lib/draw.lua hand-draws a weight-scaled replacement whenever
+-- weight differs from Medium (see WEIGHT_IGNORES_KIND below and
+-- lib/draw.lua's paintUnderlineStock/paintStrikeoutStock).
+local WEIGHT_IGNORES_KIND = { invert = true }
+
 -- `drawer` is "focusline" (focusline's own paint routine, see lib/draw.lua)
 -- whenever any custom compositing is needed - i.e. whenever an edge image is
--- layered on, or the style itself has no stock KOReader equivalent. A plain
--- stock style with no edge image keeps using KOReader's own drawer string,
--- so it renders/edits identically to a normal highlight (e.g. its color
--- swatch in the stock highlight-edit dialog).
-function Templates.resolve(settings, style_id, edge_image_id, color_name)
+-- layered on, the style itself has no stock KOReader equivalent, or weight
+-- is not Medium on a stock kind that a line (underscore/strikeout). A plain
+-- stock style with no edge image AND weight left at Medium keeps using
+-- KOReader's own drawer string, so it renders/edits identically to a normal
+-- highlight (e.g. its color swatch in the stock highlight-edit dialog) -
+-- the common case is untouched by weight existing at all.
+--
+-- `weight_id` (Templates.WEIGHTS) is left out of the resolved `id` whenever
+-- it is Medium (the default) or the style ignores weight entirely
+-- ("invert"), so changing it alone never looks like a different look to
+-- restyleMarker()/restylePersistentHighlight()'s "did anything change"
+-- check.
+function Templates.resolve(settings, style_id, edge_image_id, color_name, weight_id)
     local style = Templates.getStyleById(style_id) or STYLES_BY_ID.box
     local edge = Templates.getEdgeImageById(settings, edge_image_id)
+    local weight = Templates.getWeightById(weight_id)
+    local weight_applies = not WEIGHT_IGNORES_KIND[style.kind]
+    local weight_nondefault = weight_applies and weight.id ~= Templates.DEFAULT_WEIGHT_ID
     local drawer
-    if edge or not STOCK_KINDS[style.kind] then
+    if edge or not STOCK_KINDS[style.kind] or weight_nondefault then
         drawer = "focusline"
     else
         drawer = style.kind -- "underscore" | "strikeout" | "invert"
     end
     local id = style.id .. (edge and ("+" .. edge.id) or "")
-    return { id = id, drawer = drawer, color = color_name }
+    if weight_nondefault then
+        id = id .. "~" .. weight.id
+    end
+    return {
+        id = id,
+        drawer = drawer,
+        color = color_name,
+        weight_id = weight_applies and weight.id or nil,
+        weight_scale = weight_applies and weight.scale or nil,
+    }
 end
 
 -- Build the composite catalog view lib/draw.lua's live drawHighlightRect
 -- patch needs to paint the CURRENT marker: the style's kind plus the edge
--- image's icon/position, if any.
-function Templates.resolveComposite(settings, style_id, edge_image_id)
+-- image's icon/position, if any, plus the weight scale factor hand-drawn
+-- style painters apply to their own thickness constants.
+function Templates.resolveComposite(settings, style_id, edge_image_id, weight_id)
     local style = Templates.getStyleById(style_id) or STYLES_BY_ID.box
     local edge = Templates.getEdgeImageById(settings, edge_image_id)
+    local weight = Templates.getWeightById(weight_id)
     return {
         style_kind = style.kind,
         edge_icon = edge and edge.edge_icon or nil,
         edge_position = edge and edge.edge_position or nil,
+        weight_scale = weight.scale,
     }
 end
 
@@ -293,26 +357,34 @@ end
 -- settings, see lib/draw.lua's per-item template lookup for persistent
 -- highlights.
 function Templates.resolveCompositeFromId(settings, id)
-    local style_id, edge_id = Templates.decomposeId(id)
-    return Templates.resolveComposite(settings, style_id, edge_id)
+    local style_id, edge_id, weight_id = Templates.decomposeId(id)
+    return Templates.resolveComposite(settings, style_id, edge_id, weight_id)
 end
 
--- The inverse of Templates.resolve()'s `id` field (`style.id` or
--- `style.id .. "+" .. edge.id`): splits it back into the style id and the
--- edge image id (nil if there was none) it was built from. Used to re-open
--- the Style/Edge Image pickers already pointed at a saved item's current
--- look - e.g. a persistent highlight's `item.focusline_template_id`, which
--- (unlike the live marker) has no settings-derived style_id/edge_image_id of
--- its own to read back.
+-- The inverse of Templates.resolve()'s `id` field (`style.id`, optionally
+-- followed by `"+" .. edge.id`, optionally followed by `"~" .. weight.id`):
+-- splits it back into the style id, the edge image id (nil if there was
+-- none), and the weight id (nil if the style's weight was Medium, the
+-- default - see resolve()'s `weight_applies`/DEFAULT_WEIGHT_ID check). Used
+-- to re-open the Style/Edge Image/Weight pickers already pointed at a saved
+-- item's current look - e.g. a persistent highlight's
+-- `item.focusline_template_id`, which (unlike the live marker) has no
+-- settings-derived style_id/edge_image_id/weight_id of its own to read back.
+--
+-- Ids saved before weight existed never contain a "~" segment, so they
+-- decode with weight_id = nil (resolveComposite/getWeightById then falls
+-- back to Medium) - fully backward compatible.
 function Templates.decomposeId(id)
     if not id then
-        return nil, nil
+        return nil, nil, nil
     end
-    local style_id, edge_id = id:match("^(.-)%+(.+)$")
+    local rest, weight_id = id:match("^(.-)~(.+)$")
+    rest = rest or id
+    local style_id, edge_id = rest:match("^(.-)%+(.+)$")
     if style_id then
-        return style_id, edge_id
+        return style_id, edge_id, weight_id
     end
-    return id, nil
+    return rest, nil, weight_id
 end
 
 return Templates

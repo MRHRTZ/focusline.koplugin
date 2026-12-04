@@ -49,6 +49,17 @@ Public API:
   findItemIndex(item)         -- current index of a specific item table (or
                                  nil); the only safe way to re-resolve a
                                  persistent highlight across async UI actions
+
+  Notes (ui/note_editor.lua, ui/drawing_canvas.lua), for the marker and
+  persistent highlights alike, always by item table:
+  setNoteText(item, text)     -- set (or, with nil/"", delete) the typed note
+  setNoteDrawing(item, drawing)
+                              -- set (or, with nil, drop) the reference to the
+                                 item's drawing file (see lib/drawings.lua)
+  setNoteKind(item, kind)     -- "text" | "drawing": which of the two the
+                                 Note button opens; deletes neither
+  isMovingMarker()            -- true only while setMarker() is between its
+                                 delete and its re-insert
 --]]--
 
 local Event = require("ui/event")
@@ -138,6 +149,12 @@ function AnnotationBridge:_buildItem(unit, template)
         note = MARKER_NOTE,
         focusline_marker = true,
         focusline_template_id = template.id,
+        -- Drawing notes (ui/drawing_canvas.lua, ui/note_kind_picker.lua):
+        -- nil/nil until the reader has saved at least one kind of note.
+        -- See setMarker()'s carry-forward below for why these must move
+        -- across a marker reposition exactly like `note` already does.
+        focusline_note_kind = nil,
+        focusline_drawing = nil,
     }
     if self.ui.paging then
         pg_or_xp = unit.pos0.page
@@ -214,6 +231,8 @@ function AnnotationBridge:setMarker(unit, template)
     local _, existing = self:_findMarkerIndex()
     local effective_template = template
     local carried_note = nil
+    local carried_note_kind = nil
+    local carried_drawing = nil
     if existing then
         effective_template = {
             id = existing.focusline_template_id or template.id,
@@ -221,11 +240,20 @@ function AnnotationBridge:setMarker(unit, template)
             color = existing.color,
         }
         carried_note = existing.note
+        carried_note_kind = existing.focusline_note_kind
+        carried_drawing = existing.focusline_drawing
     end
+    -- This delete is half of a move, not a real deletion: main.lua's
+    -- onAnnotationsModified deletes a removed item's drawing file, and must
+    -- leave this one alone since it is carried onto the re-inserted item.
+    self._moving_marker = true
     self:clearMarker()
+    self._moving_marker = false
     local item = self:_buildItem(unit, effective_template)
     if existing then
         item.note = carried_note
+        item.focusline_note_kind = carried_note_kind
+        item.focusline_drawing = carried_drawing
     end
     local index = self.ui.annotation:addItem(item)
     self.marker_item = item
@@ -418,6 +446,93 @@ function AnnotationBridge:removeItem(item)
     if self.ui.dialog then
         UIManager:setDirty(self.ui.dialog, "ui")
     end
+    return true
+end
+
+-- Notes ----------------------------------------------------------------------
+--
+-- An item can hold a typed note (`item.note`, KOReader's own field) and a
+-- drawing (`item.focusline_drawing`, a reference to a PNG file, see
+-- lib/drawings.lua) at the same time; `item.focusline_note_kind` says which
+-- one the reader last chose to work on - ui/note_editor.lua opens that one, or
+-- the other if that one is empty. All three are updated in place (a note
+-- never changes where an item sorts), for the marker and persistent
+-- highlights alike, so these take the item table.
+
+function AnnotationBridge:isMovingMarker()
+    return self._moving_marker == true
+end
+
+-- Tell KOReader an item changed in place. `counts` is only given when a
+-- highlight became a note or the other way round, which it counts separately.
+function AnnotationBridge:_notifyNoteChanged(item, counts)
+    local args = { item }
+    if counts then
+        args.nb_highlights_added = counts.highlights
+        args.nb_notes_added = counts.notes
+    end
+    self.ui:handleEvent(Event:new("AnnotationsModified", args))
+    if counts and self.view.footer then
+        self.view.footer:maybeUpdateFooter()
+    end
+    if self.ui.dialog then
+        UIManager:setDirty(self.ui.dialog, "ui")
+    end
+end
+
+-- Set the typed note (nil or "" deletes it); saving one makes text the active
+-- kind. Same steps as the Save button of ReaderBookmark:setBookmarkNote.
+function AnnotationBridge:setNoteText(item, text)
+    if not self:findItemIndex(item) then
+        return false
+    end
+    if text == "" then
+        text = nil
+    end
+    local kind = text and "text" or item.focusline_note_kind
+    if item.note == text and item.focusline_note_kind == kind then
+        return true -- nothing changed: leave the item's modification time alone
+    end
+    local had_note = item.note ~= nil
+    item.note = text
+    item.focusline_note_kind = kind
+    local ok, err = pcall(function()
+        self.ui.highlight:writePdfAnnotation("content", item, text or "")
+    end)
+    if not ok then
+        logger.warn("focusline: writePdfAnnotation content failed", err)
+    end
+    local counts
+    if had_note ~= (text ~= nil) then
+        counts = text and { highlights = -1, notes = 1 } or { highlights = 1, notes = -1 }
+    end
+    self:_notifyNoteChanged(item, counts)
+    return true
+end
+
+-- Point the item at a saved drawing (a lib/drawings.lua reference table) and
+-- make drawing the active kind, or with nil drop the reference. Never touches
+-- files: the caller removes the one this replaces.
+function AnnotationBridge:setNoteDrawing(item, drawing)
+    if not self:findItemIndex(item) then
+        return false
+    end
+    item.focusline_drawing = drawing
+    if drawing then
+        item.focusline_note_kind = "drawing"
+    end
+    self:_notifyNoteChanged(item)
+    return true
+end
+
+-- Choose which note the Note button opens, keeping both. Not announced as a
+-- modification: neither note's content changed, and the field is saved with
+-- the item either way.
+function AnnotationBridge:setNoteKind(item, kind)
+    if not self:findItemIndex(item) then
+        return false
+    end
+    item.focusline_note_kind = kind
     return true
 end
 

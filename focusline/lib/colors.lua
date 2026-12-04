@@ -228,4 +228,56 @@ end
 
 Colors.register()
 
+-- Drawing canvas pen palette (ui/drawing_canvas.lua) ---------------------
+-- A separate, smaller palette from the marker's own Colors.PALETTE above:
+-- a sketch's ink is a handful of ordinary, saturated pen colors (what a
+-- real pen/marker looks like on paper), not the soft highlight-behind-text
+-- pastels the marker palette is tuned for. These are painted straight into
+-- the drawing's own blitbuffer as real pixels (Blitbuffer.colorFromString),
+-- never registered as a highlight color name - a drawing is not an
+-- annotation color, so there is no `Blitbuffer.HIGHLIGHT_COLORS` lookup to
+-- feed.
+Colors.PEN_CUSTOM_ID = "pen_custom"
+Colors.PEN_CUSTOM_DEFAULT_HEX = "#8E44AD"
+
+Colors.PEN_PALETTE = {
+    { id = "pen_black", label = _("Black"), hex = "#000000" },
+    { id = "pen_red", label = _("Red"), hex = "#D7263D" },
+    { id = "pen_blue", label = _("Blue"), hex = "#1E6FD9" },
+    { id = "pen_green", label = _("Green"), hex = "#1E8E5A" },
+    { id = Colors.PEN_CUSTOM_ID, label = _("Custom color"), hex = nil, is_custom = true },
+}
+
+Colors.PEN_DEFAULT = "pen_black"
+
+-- A copy of Colors.PEN_PALETTE with the "Custom color" entry's `hex` filled
+-- in from the reader's saved pen choice (lib/settings.lua's
+-- Settings:getDrawingCustomPenHex()) - mirrors Colors.resolvePalette() above,
+-- kept as a separate function since the two palettes/custom slots are
+-- independent of each other.
+function Colors.resolvePenPalette(settings)
+    local hex = (settings and settings:getDrawingCustomPenHex()) or Colors.PEN_CUSTOM_DEFAULT_HEX
+    local out = {}
+    for _, entry in ipairs(Colors.PEN_PALETTE) do
+        if entry.is_custom then
+            out[#out + 1] = { id = entry.id, label = entry.label, hex = hex, is_custom = true }
+        else
+            out[#out + 1] = entry
+        end
+    end
+    return out
+end
+
+-- The actual ink color (a Blitbuffer color, not pre-inverted - the drawing
+-- canvas paints literal pixels, see ui/drawing_canvas.lua's doc comment) for
+-- a pen palette id, or black if `id` is unknown.
+function Colors.penDrawColor(settings, id)
+    for _, entry in ipairs(Colors.resolvePenPalette(settings)) do
+        if entry.id == id then
+            return Blitbuffer.colorFromString(entry.hex) or Blitbuffer.COLOR_BLACK
+        end
+    end
+    return Blitbuffer.COLOR_BLACK
+end
+
 return Colors

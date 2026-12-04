@@ -20,12 +20,22 @@ Composed from scratch (custom row widget) rather than a stock `Menu`, since
 Entry points:
   StylePicker.show(settings, opts), opts:
       current_style_id (string)
-      color_name        (string, e.g. "red") - used to render live previews
+      color             (blitbuffer color) - used to render live previews
+      weight_scale      (number, optional) - current weight's scale factor,
+                         so previews match whichever weight is selected
+                         elsewhere (see WeightPicker below)
       on_pick(style)    -- called with the chosen style table
   EdgeImagePicker.show(settings, opts), opts:
       plugin_root
       current_edge_image_id (string)
       on_pick(edge_image) -- called with the chosen edge-image table
+  WeightPicker.show(settings, opts), opts:
+      current_weight_id (string)
+      style             (one of Templates.STYLES, optional) - which style's
+                         preview to render at each weight; defaults to "box"
+      color             (blitbuffer color)
+      on_pick(weight)   -- called with the chosen weight table
+                         (Templates.WEIGHTS entry: {id, label, scale})
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -62,6 +72,7 @@ local Templates = require("focusline/lib/templates")
 
 local StylePicker = {}
 local EdgeImagePicker = {}
+local WeightPicker = {}
 
 local PREVIEW_W = Screen:scaleBySize(96)
 local PREVIEW_H = Screen:scaleBySize(34)
@@ -203,7 +214,7 @@ function StylePicker.show(settings, opts)
         local is_current = style.id == opts.current_style_id
         local row = PickerRow:new{
             paint_fn = function(bb, x, y, w, h)
-                Draw.paintStylePreview(bb, x, y, w, h, style, color)
+                Draw.paintStylePreview(bb, x, y, w, h, style, color, opts.weight_scale)
             end,
             label = style.label,
             width = row_width,
@@ -425,4 +436,56 @@ function EdgeImagePicker.show(settings, opts)
     UIManager:show(dialog)
 end
 
-return { StylePicker = StylePicker, EdgeImagePicker = EdgeImagePicker }
+-- Weight picker ----------------------------------------------------------
+-- Fixed catalog (Templates.WEIGHTS), never user-extensible - mirrors
+-- StylePicker's structure exactly, just over a much shorter list. Each row's
+-- preview renders `opts.style` (or "Box" if none given) at that row's own
+-- weight, so the reader can compare Thin/Medium/Bold on the look they
+-- actually use rather than an arbitrary stand-in.
+function WeightPicker.show(settings, opts)
+    local color = opts.color or Blitbuffer.COLOR_BLACK
+    local style = opts.style or Templates.getStyleById("box")
+    local weights = Templates.getWeights()
+    local row_width = rowWidth()
+
+    local rows = VerticalGroup:new{ align = "left" }
+    local dialog
+
+    for _, weight in ipairs(weights) do
+        local is_current = weight.id == opts.current_weight_id
+        local row = PickerRow:new{
+            paint_fn = function(bb, x, y, w, h)
+                Draw.paintStylePreview(bb, x, y, w, h, style, color, weight.scale)
+            end,
+            label = weight.label,
+            width = row_width,
+            is_current = is_current,
+            callback = function()
+                if opts.on_pick then
+                    opts.on_pick(weight)
+                end
+                UIManager:close(dialog)
+            end,
+        }
+        table.insert(rows, row)
+        table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })
+    end
+
+    local list_widget, scroller = wrapRows(rows, row_width)
+
+    dialog = ButtonDialog:new{
+        title = _("Marker weight"),
+        buttons = {
+            {
+                { text = _("Close"), callback = function() UIManager:close(dialog) end },
+            },
+        },
+    }
+    if scroller then
+        scroller.show_parent = dialog
+    end
+    dialog:addWidget(list_widget)
+    UIManager:show(dialog)
+end
+
+return { StylePicker = StylePicker, EdgeImagePicker = EdgeImagePicker, WeightPicker = WeightPicker }

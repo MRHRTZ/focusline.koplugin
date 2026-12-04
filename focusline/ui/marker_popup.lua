@@ -13,7 +13,7 @@ KOReader's stock highlight-edit dialog for that one annotation item.
   - Tapping a swatch applies that color IMMEDIATELY (no intermediate
     "Color" button, no second dialog) and leaves the popup open, so several
     colors can be tried in a row. It closes with the X or a tap outside.
-  - Note   -> KOReader's own note editor for this item.
+  - Note   -> this item's typed note or drawing (ui/note_editor.lua).
   - Style  -> a small chooser (ui/popup_common.lua's showStyleOrEdgeImage)
               offering Focusline's style picker or its edge-image picker.
   - Lock   -> freezes the marker's current look into a brand new,
@@ -53,7 +53,10 @@ local SwatchGrid = require("focusline/ui/swatch_grid")
 local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
+local WeightPicker = Pickers.WeightPicker
+local Templates = require("focusline/lib/templates")
 local CustomColorDialog = require("focusline/ui/custom_color_dialog")
+local NoteEditor = require("focusline/ui/note_editor")
 
 -- Nerd-font glyphs (nerdfonts/symbols.ttf is in KOReader's font fallback
 -- chain; the stock highlight dialog uses the same trick for its trash can).
@@ -75,7 +78,6 @@ end
 -- Main popup -------------------------------------------------------------
 
 function MarkerPopup.show(fl)
-    local ui = fl.ui
     local item = fl.bridge:getMarkerItem()
     if not item then
         return
@@ -96,10 +98,7 @@ function MarkerPopup.show(fl)
                     text = Popup.labelled(GLYPH_NOTE, _("Note")),
                     callback = function()
                         close()
-                        local index = fl.bridge:getMarkerIndex()
-                        if index then
-                            ui.highlight:editNote(index)
-                        end
+                        NoteEditor.open(fl, function() return fl.bridge:getMarkerItem() end)
                     end,
                 },
                 {
@@ -123,6 +122,16 @@ function MarkerPopup.show(fl)
                                         and fl.settings:getEdgeImageId() or nil,
                                     on_pick = function(edge_image)
                                         fl:onEdgeImageChanged(edge_image)
+                                    end,
+                                })
+                            end,
+                            function()
+                                WeightPicker.show(fl.settings, {
+                                    current_weight_id = fl.settings:getLineWeightId(),
+                                    style = Templates.getStyleById(fl.settings:getStyleId()),
+                                    color = Colors.drawColor(fl.settings:getColorName()),
+                                    on_pick = function(weight)
+                                        fl:onWeightChanged(weight)
                                     end,
                                 })
                             end

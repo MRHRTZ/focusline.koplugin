@@ -11,6 +11,13 @@ A "terminal" word is one that plausibly ends a sentence: it ends with one of
 `. ! ? …` (optionally followed by a closing quote/parenthesis), is not a
 common abbreviation, and is not a decimal number or an initial.
 
+Both functions also take an optional `stop_at_comma` flag, used only by the
+"Sentence (until comma)" granularity: when true, a trailing/found `,` is
+ALSO treated as terminal, with none of the other checks (a comma is never
+an abbreviation/initial/decimal-point false positive the way a period can
+be). Plain "sentence" mode never passes this flag, so its own behavior is
+unchanged.
+
 Punctuation is not the only thing that ends a sentence: so does the end of
 the block of text it is in (see `isBlockBreak` for rolling documents; the
 paging segmenter has its own geometric equivalent).
@@ -57,8 +64,11 @@ local function stripClosers(word)
 end
 
 -- Returns true if `word` (the plain text of a word, punctuation included)
--- plausibly ends a sentence.
-function SentenceRules.isTerminalWord(word)
+-- plausibly ends a sentence - or, when `stop_at_comma` is true, also ends a
+-- clause at a comma (the "Sentence (until comma)" granularity). A comma
+-- needs none of the abbreviation/initial/numeral guards below: unlike a
+-- period, it is never ambiguous with those.
+function SentenceRules.isTerminalWord(word, stop_at_comma)
     if not word or word == "" then
         return false
     end
@@ -67,6 +77,9 @@ function SentenceRules.isTerminalWord(word)
         return false
     end
     local last = core:sub(-1)
+    if stop_at_comma and last == "," then
+        return true
+    end
     if not TERMINAL_CHARS[last] then
         return false
     end
@@ -135,20 +148,23 @@ end
 -- is the equivalent check for that gap text instead, given the word
 -- immediately before it (for the abbreviation/initial/numeral guards, which
 -- need to look at what precedes the punctuation).
-function SentenceRules.isTerminalGap(gap, prev_word)
+function SentenceRules.isTerminalGap(gap, prev_word, stop_at_comma)
     if not gap or gap == "" then
         return false
     end
     local found
     for i = 1, #gap do
         local c = gap:sub(i, i)
-        if TERMINAL_CHARS[c] then
+        if TERMINAL_CHARS[c] or (stop_at_comma and c == ",") then
             found = c
             break
         end
     end
     if not found then
         return false
+    end
+    if found == "," then
+        return true
     end
     -- Ellipsis always counts, regardless of what precedes it.
     if found == "\u{2026}" then

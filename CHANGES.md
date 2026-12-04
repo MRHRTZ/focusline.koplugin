@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.4.0
+
+### Granularity
+
+- A new **Sentence (until comma)** granularity, alongside the existing
+  Sentence and Word: it marks from one stop (sentence end or comma) to the
+  next, so a long sentence can be read one clause at a time instead of all
+  at once.
+
+### Weight
+
+- A new **Weight** option: **Thin**, **Medium** or **Bold**. It controls how
+  thick the marker's lines are - the box/border outline, the pinned handle
+  and bar, plain Underline, Strikethrough, every underline variant (including
+  the dotted/dashed/wavy/zigzag ornament styles), and the connecting line
+  under an ornament underline - independently of style and color. Medium is
+  the original thickness and stays the default.
+- Reachable from the Focusline menu (a new "Weight" row next to Style and
+  Color) and from the marker and persistent-highlight popups, where tapping
+  **Style** now offers a third option alongside Style and Edge Image.
+- **Invert** draws no line, so it ignores weight; every other style's line
+  gets thinner or thicker.
+- A persistent highlight keeps its own weight, set at the time it was
+  created or last changed, independent of the live marker or other
+  persistent highlights.
+
+### Drawing notes
+
+- A highlight's **Note** button can now hold a freehand drawing as well as a
+  typed note. The first time, it asks which to add: **Text** or **Drawing**.
+  After that it opens straight into the one you last worked on.
+- The drawing canvas is a white sheet you sketch on with a finger, a stylus
+  or the mouse. **Clear** wipes it, **Done** saves it. Closing with Back or
+  a tap outside saves it too.
+- A small toolbar above the sheet controls the pen: **Color** (Black, Red,
+  Blue, Green or a **Custom color** picked with the same hue/saturation
+  dialog as the marker's own custom color), **Size** (Thin, Medium or
+  Bold, each shown with a live preview dot), and **Eraser**, a toggle that
+  paints white instead of ink, at a larger radius than the pen, until
+  switched back. Choosing a color or size turns the eraser off again.
+- The pen's last-used color and size are remembered and carried over to
+  the next drawing, in any book - the same way the marker's own default
+  color and style are.
+- **Swap Drawing** (in the text editor) and **Swap Text** (on the canvas)
+  switch between the two. A highlight keeps both; swapping deletes neither.
+- Works the same for the moving marker and for persistent highlights. The
+  marker's drawing travels with it as it moves, like its typed note does.
+- Drawings are saved as PNG files in a `focusline_drawings` folder inside
+  the book's `.sdr` folder, and removed when the highlight is deleted, the
+  sheet is cleared, or the drawing is replaced.
+- Known limits: no pressure or tilt, no undo (Clear only). A drawing is
+  not shown on the page, in the bookmark list or in exports. If KOReader
+  moves or copies a book, the `focusline_drawings` folder is not taken
+  along. Not tested with a real stylus or on an e-ink screen.
+
 ## 0.3.1
 
 ### Hardening
