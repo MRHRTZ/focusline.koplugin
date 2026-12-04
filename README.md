@@ -58,6 +58,8 @@ stopped.
 | <img src="images/popup.png" alt="The popup with the color swatches" width="340"> | <img src="images/edge-image.png" alt="A star beside the marked line" width="340"> |
 | **Night mode** | **PDF files** |
 | <img src="images/night-mode.png" alt="The marker in night mode" width="340"> | <img src="images/pdf.png" alt="The marker in a PDF file" width="340"> |
+| **Drawing a note** | |
+| <img src="images/drawing-canvas.png" alt="The drawing canvas, with a small sketch and its color, size, eraser, undo/redo and clear controls" width="340"> | |
 
 The 17 styles, from the plain to the decorative:
 
@@ -164,8 +166,9 @@ Tap the marker itself. A small window opens:
   freehand **Drawing** (sketch with a finger, a stylus or the mouse). The
   canvas has its own small toolbar: **Color** (a few pen colors, plus a
   **Custom color** picker), **Size** (Thin, Medium or Bold), and an
-  **Eraser** toggle. A sentence can have both: **Swap Drawing** and
-  **Swap Text** switch between them without deleting either.
+  **Eraser** toggle, plus **Undo**, **Redo** and **Clear** below the sheet.
+  A sentence can have both: **Swap Drawing** and **Swap Text** switch
+  between them without deleting either.
 - **Style**: choose **Style** (one of the 17 styles), **Edge Image** (the
   small picture, or turn it off with its **None** row), or **Weight** (how
   thick the lines are: Thin, Medium or Bold).

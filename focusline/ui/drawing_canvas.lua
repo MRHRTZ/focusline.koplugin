@@ -13,7 +13,9 @@ white instead of ink).
     | |                                      | |
     | +--------------------------------------+ |
     |------------------------------------------|
-    |       Clear        |        Done         |
+    |       Undo          |       Redo         |
+    |------------------------------------------|
+    |       Clear         |       Done         |
     +------------------------------------------+
 
 Pure UI: it knows nothing about highlights or files. It is handed the
@@ -103,21 +105,45 @@ end
 
 local SHEET_MAX_HEIGHT_FACTOR = 0.55 -- of the screen height
 
+-- Undo/redo history depth: deliberately modest, not an art app's deep
+-- history. Each entry is a full copy of the sheet (RGB32, so width * height
+-- * 4 bytes); keeping this low bounds the memory cost on the
+-- memory-constrained e-readers this plugin targets, since both stacks can
+-- be full at once (an undo-heavy session followed by redoing none of it).
+local HISTORY_MAX = 6
+
 -- The sheet: shows `bb` and draws into it. A stroke starts with a touch on
 -- the sheet and is then followed wherever the pointer goes, so every gesture
 -- is listened for screen-wide and ignored unless a stroke is in progress.
 -- Consuming them is also what keeps the dialog (a MovableContainer) from
 -- being dragged around by a stroke.
+--
+-- Undo/redo: one history entry is pushed per *stroke* (not per stamp along
+-- it), and one more when Clear is used, so "Undo" always means "undo the
+-- last thing I drew or the last Clear", not "undo one dot". Entries are
+-- `{ bb, has_ink }` snapshots of the sheet from just before the action;
+-- `has_ink` rides along so restoring a snapshot also restores whether the
+-- sheet counted as blank at that point (see DrawingCanvas.show's `save()`).
 local Sheet = InputContainer:extend{
     bb = nil,
     show_parent = nil,
-    on_ink = nil, -- called whenever something was drawn
+    on_ink = nil, -- called whenever the sheet's content changed (stroke, clear, undo, redo)
+    on_history_change = nil, -- called only when undo/redo availability may have flipped
     pen_color = nil, -- Blitbuffer color; set by DrawingCanvas.show before use
     pen_radius = nil, -- number; set by DrawingCanvas.show before use
     mode = "pen", -- "pen" | "eraser"
+    has_ink = false, -- set by DrawingCanvas.show to whether it opened with a drawing;
+                      -- Sheet itself keeps this current from then on (the single
+                      -- source of truth - DrawingCanvas.show reads it at save time
+                      -- instead of tracking its own copy, so undo/redo restoring an
+                      -- earlier has_ink value is automatically reflected)
+    undo_stack = nil, -- set in init(): array of { bb, has_ink }, oldest first
+    redo_stack = nil, -- set in init(): same shape
 }
 
 function Sheet:init()
+    self.undo_stack = {}
+    self.redo_stack = {}
     self.dimen = Geom:new{ x = 0, y = 0, w = self.bb:getWidth(), h = self.bb:getHeight() }
     self[1] = ImageWidget:new{
         image = self.bb,
@@ -155,6 +181,66 @@ function Sheet:setMode(mode)
     self.mode = mode
 end
 
+-- Push the sheet's *current* content onto the undo stack, before an action
+-- (a stroke, a Clear) is about to change it. Starting a new branch of
+-- history always discards any Redo (same convention as a text editor: once
+-- you draw something new, the old "future" you undid away is gone).
+function Sheet:_pushHistory()
+    table.insert(self.undo_stack, { bb = self.bb:copy(), has_ink = self.has_ink })
+    if #self.undo_stack > HISTORY_MAX then
+        local oldest = table.remove(self.undo_stack, 1)
+        oldest.bb:free()
+    end
+    for _, entry in ipairs(self.redo_stack) do
+        entry.bb:free()
+    end
+    self.redo_stack = {}
+    if self.on_history_change then
+        self.on_history_change()
+    end
+end
+
+function Sheet:canUndo()
+    return #self.undo_stack > 0
+end
+
+function Sheet:canRedo()
+    return #self.redo_stack > 0
+end
+
+-- Swap the sheet's live content with the top of `from_stack`, pushing what
+-- was there onto `to_stack` - shared by undo() and redo(), which are each
+-- other's mirror image.
+function Sheet:_restore(from_stack, to_stack)
+    local entry = table.remove(from_stack)
+    if not entry then
+        return false
+    end
+    table.insert(to_stack, { bb = self.bb:copy(), has_ink = self.has_ink })
+    self.bb:blitFrom(entry.bb, 0, 0, 0, 0, entry.bb:getWidth(), entry.bb:getHeight())
+    entry.bb:free()
+    self.has_ink = entry.has_ink
+    self._last = nil
+    if self.on_ink then
+        self.on_ink()
+    end
+    if self.on_history_change then
+        self.on_history_change()
+    end
+    UIManager:setDirty(self.show_parent, function()
+        return "ui", self.dimen
+    end)
+    return true
+end
+
+function Sheet:undo()
+    return self:_restore(self.undo_stack, self.redo_stack)
+end
+
+function Sheet:redo()
+    return self:_restore(self.redo_stack, self.undo_stack)
+end
+
 function Sheet:_activeColor()
     if self.mode == "eraser" then
         return Blitbuffer.COLOR_WHITE
@@ -188,6 +274,7 @@ function Sheet:_inkTo(pos)
         self:_stamp(math.floor(x0 + dx * i / steps + 0.5), math.floor(y0 + dy * i / steps + 0.5), color, radius)
     end
     self._last = { x = x1, y = y1 }
+    self.has_ink = true
     if self.on_ink then
         self.on_ink()
     end
@@ -209,6 +296,7 @@ end
 function Sheet:onPenDown(_, ges)
     if self.dimen:contains(ges.pos) then
         self._last = { x = ges.pos.x - self.dimen.x, y = ges.pos.y - self.dimen.y }
+        self:_pushHistory() -- snapshot "before this stroke", once, not per stamp
         return true
     end
     self._last = nil
@@ -257,14 +345,24 @@ function Sheet:onPenSwipe(_, ges)
 end
 
 function Sheet:clear()
+    self:_pushHistory()
     self._last = nil
     self.bb:fill(Blitbuffer.COLOR_WHITE)
+    self.has_ink = false
     UIManager:setDirty(self.show_parent, function()
         return "ui", self.dimen
     end)
 end
 
 function Sheet:onCloseWidget()
+    for _, entry in ipairs(self.undo_stack) do
+        entry.bb:free()
+    end
+    self.undo_stack = {}
+    for _, entry in ipairs(self.redo_stack) do
+        entry.bb:free()
+    end
+    self.redo_stack = {}
     if self.bb then
         self.bb:free()
         self.bb = nil
@@ -395,8 +493,7 @@ function DrawingCanvas.show(opts)
     opts = opts or {}
     local settings = opts.settings
     local dialog, sheet
-    local has_ink = opts.image ~= nil
-    local changed = false
+    local changed = false -- true once anything differs from how the canvas opened
     local saved = false
 
     local function save()
@@ -405,7 +502,7 @@ function DrawingCanvas.show(opts)
         end
         saved = true
         if opts.on_save then
-            opts.on_save(sheet.bb, not changed and "unchanged" or has_ink and "drawn" or "empty")
+            opts.on_save(sheet.bb, not changed and "unchanged" or sheet.has_ink and "drawn" or "empty")
         end
     end
     local function close(after)
@@ -423,10 +520,27 @@ function DrawingCanvas.show(opts)
         buttons = {
             {
                 {
+                    text = _("Undo"),
+                    enabled_func = function() return sheet and sheet:canUndo() end,
+                    callback = function()
+                        sheet:undo()
+                        changed = true
+                    end,
+                },
+                {
+                    text = _("Redo"),
+                    enabled_func = function() return sheet and sheet:canRedo() end,
+                    callback = function()
+                        sheet:redo()
+                        changed = true
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Clear"),
                     callback = function()
                         sheet:clear()
-                        has_ink = false
                         changed = true
                     end,
                 },
@@ -452,9 +566,18 @@ function DrawingCanvas.show(opts)
     sheet = Sheet:new{
         bb = bb,
         show_parent = dialog,
+        has_ink = opts.image ~= nil,
         on_ink = function()
-            has_ink = true
             changed = true
+        end,
+        -- Button:paintTo() re-checks enabled_func on every repaint it does
+        -- (see ui/widget/button.lua), so Undo/Redo gray in and out on their
+        -- own once repainted - but nothing else repaints the button row on
+        -- its own after a stroke (the sheet's own refresh is a small "fast"
+        -- region over just the stroke). Ask for it explicitly whenever the
+        -- history stacks might have changed: stroke start, Clear, Undo, Redo.
+        on_history_change = function()
+            UIManager:setDirty(dialog, "ui")
         end,
     }
 

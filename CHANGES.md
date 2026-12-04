@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+### Drawing notes
+
+- The drawing canvas gained **Undo** and **Redo** buttons, next to Clear
+  and Done. They step back and forward one stroke (or one Clear) at a
+  time, a few steps deep, and gray out when there is nothing to undo or
+  redo. History is per-session: closing and reopening the canvas starts
+  fresh, same as before.
+
 ## 0.4.0
 
 ### Granularity
@@ -34,6 +44,9 @@
 - The drawing canvas is a white sheet you sketch on with a finger, a stylus
   or the mouse. **Clear** wipes it, **Done** saves it. Closing with Back or
   a tap outside saves it too.
+- **Undo** and **Redo** step back and forward one stroke (or one Clear) at
+  a time, a few steps deep. Both gray out when there is nothing to undo or
+  redo.
 - A small toolbar above the sheet controls the pen: **Color** (Black, Red,
   Blue, Green or a **Custom color** picked with the same hue/saturation
   dialog as the marker's own custom color), **Size** (Thin, Medium or
@@ -50,10 +63,11 @@
 - Drawings are saved as PNG files in a `focusline_drawings` folder inside
   the book's `.sdr` folder, and removed when the highlight is deleted, the
   sheet is cleared, or the drawing is replaced.
-- Known limits: no pressure or tilt, no undo (Clear only). A drawing is
-  not shown on the page, in the bookmark list or in exports. If KOReader
-  moves or copies a book, the `focusline_drawings` folder is not taken
-  along. Not tested with a real stylus or on an e-ink screen.
+- Known limits: no pressure or tilt, and undo/redo history is cleared
+  when the canvas is closed and reopened. A drawing is not shown on the
+  page, in the bookmark list or in exports. If KOReader moves or copies a
+  book, the `focusline_drawings` folder is not taken along. Not tested
+  with a real stylus or on an e-ink screen.
 
 ## 0.3.1
 
