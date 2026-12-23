@@ -26,7 +26,8 @@ at any time while a dialog is open - mirrors how MarkerPopup never caches
 `fl.bridge:getMarkerIndex()` either.
 
 Style/color changes go through `fl:onPersistentStyleChanged`/
-`fl:onPersistentColorChanged`/`fl:onPersistentEdgeImageChanged`
+`fl:onPersistentColorChanged`/`fl:onPersistentEdgeImageChanged`/
+`fl:onPersistentEdgePositionChanged`
 (lib/annotation_bridge.lua's restylePersistentHighlight under the hood)
 rather than mutating the item directly, for the same reason the marker
 never does: so the saved annotation and whatever lib/draw.lua reads to
@@ -56,6 +57,7 @@ local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
 local WeightPicker = Pickers.WeightPicker
+local EdgePositionPicker = Pickers.EdgePositionPicker
 local Templates = require("focusline/lib/templates")
 local CustomColorDialog = require("focusline/ui/custom_color_dialog")
 local NoteEditor = require("focusline/ui/note_editor")
@@ -118,7 +120,7 @@ function PersistentPopup.show(fl, item)
                             function()
                                 EdgeImagePicker.show(fl.settings, {
                                     plugin_root = fl.plugin_root,
-                                    current_edge_image_id = fl:getPersistentEdgeImageId(item),
+                                    get_current_id = function() return fl:getPersistentEdgeImageId(item) end,
                                     on_pick = function(edge_image)
                                         fl:onPersistentEdgeImageChanged(item, edge_image)
                                     end,
@@ -133,7 +135,16 @@ function PersistentPopup.show(fl, item)
                                         fl:onPersistentWeightChanged(item, weight)
                                     end,
                                 })
-                            end
+                            end,
+                            fl:getPersistentEdgeImageId(item) and function()
+                                EdgePositionPicker.show(fl.settings, {
+                                    edge_image_id = fl:getPersistentEdgeImageId(item),
+                                    edge_position_id = fl:getPersistentEdgePositionId(item),
+                                    on_pick = function(position)
+                                        fl:onPersistentEdgePositionChanged(item, position.id)
+                                    end,
+                                })
+                            end or nil
                         )
                     end,
                 },

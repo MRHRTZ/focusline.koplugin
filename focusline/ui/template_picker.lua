@@ -27,8 +27,9 @@ Entry points:
       on_pick(style)    -- called with the chosen style table
   EdgeImagePicker.show(settings, opts), opts:
       plugin_root
-      current_edge_image_id (string)
-      on_pick(edge_image) -- called with the chosen edge-image table
+      get_current_id()    -- the id of the edge image in use, nil for none
+      on_pick(edge_image) -- called with the chosen edge-image table, which
+                             may be one that was just imported
   WeightPicker.show(settings, opts), opts:
       current_weight_id (string)
       style             (one of Templates.STYLES, optional) - which style's
@@ -36,6 +37,10 @@ Entry points:
       color             (blitbuffer color)
       on_pick(weight)   -- called with the chosen weight table
                          (Templates.WEIGHTS entry: {id, label, scale})
+  EdgePositionPicker.show(settings, opts), opts:
+      edge_image_id     (string) - the edge image being placed
+      edge_position_id  (string, or nil if the reader never chose one)
+      on_pick(position) -- called with the chosen Templates.EDGE_POSITIONS entry
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -61,6 +66,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 local ffiutil = require("ffi/util")
+local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
 local Screen = Device.screen
@@ -68,6 +74,7 @@ local _ = require("gettext")
 local T = ffiutil.template
 
 local Draw = require("focusline/lib/draw")
+local Files = require("focusline/lib/files")
 local Templates = require("focusline/lib/templates")
 
 local StylePicker = {}
@@ -251,11 +258,12 @@ end
 -- Built-ins + user-imported (Templates.getEdgeImages); only this picker
 -- offers "Import PNG/SVG…", rename, and delete.
 
--- opts: plugin_root, current_edge_image_id (nil means "None"/disabled),
+-- opts: plugin_root, get_current_id() (nil means "None"/disabled),
 -- on_pick(edge_image)
 function EdgeImagePicker.show(settings, opts)
     local plugin_root = opts.plugin_root
     local edge_images = Templates.getEdgeImages(settings)
+    local current_id = opts.get_current_id()
     local row_width = rowWidth()
 
     local rows = VerticalGroup:new{ align = "left" }
@@ -276,7 +284,7 @@ function EdgeImagePicker.show(settings, opts)
         paint_fn = function() end,
         label = none_entry.label,
         width = row_width,
-        is_current = opts.current_edge_image_id == nil,
+        is_current = current_id == nil,
         callback = function()
             if opts.on_pick then
                 opts.on_pick(none_entry)
@@ -289,13 +297,21 @@ function EdgeImagePicker.show(settings, opts)
 
     local function offerDelete(edge_image)
         UIManager:show(ConfirmBox:new{
-            text = T(_("Delete edge image \"%1\"?\n\nThis only removes it from the picker; it does not undo any marker already using it (that marker keeps its current look until changed)."), edge_image.label),
+            text = T(_("Delete edge image \"%1\"?\n\nMarkers using it go back to the default picture. Persistent highlights using it lose their picture."), edge_image.label),
             ok_text = _("Delete"),
             ok_callback = function()
                 Templates.removeUserEdgeImage(settings, edge_image.id)
-                if settings:getGlobal("edge_image_id") == edge_image.id then
-                    settings:setEdgeImageId("edge_star")
+                -- Pictures imported under the same name by older versions
+                -- share one file: keep it while another one needs it.
+                local still_used = false
+                for _, other in ipairs(settings:getUserEdgeImages()) do
+                    still_used = still_used or other.edge_icon == edge_image.edge_icon
                 end
+                if not still_used then
+                    os.remove(plugin_root .. "/" .. edge_image.edge_icon)
+                    Draw.forgetIcon(edge_image.edge_icon)
+                end
+                UIManager:setDirty("all", "ui") -- the page may have been showing it
                 refresh()
             end,
         })
@@ -328,8 +344,8 @@ function EdgeImagePicker.show(settings, opts)
         rename_dialog:onShowKeyboard()
     end
 
-    for _, edge_image in ipairs(edge_images) do
-        local is_current = edge_image.id == opts.current_edge_image_id
+    for _i, edge_image in ipairs(edge_images) do -- not `_`, which is gettext in here
+        local is_current = edge_image.id == current_id
         local row = PickerRow:new{
             paint_fn = function(bb, x, y, w, h)
                 Draw.paintEdgeImagePreview(bb, x, y, w, h, edge_image, plugin_root)
@@ -369,52 +385,82 @@ function EdgeImagePicker.show(settings, opts)
 
     local list_widget, scroller = wrapRows(rows, row_width)
 
+    -- Copies the picture into the plugin under a name that is still free,
+    -- adds it to the list and starts using it.
+    local function addPicture(path, label)
+        local dir = "icons/user_imports/"
+        local stem, ext = path:match("([^/\\]+)(%.%w+)$")
+        local relpath, n = dir .. stem .. ext, 1
+        while lfs.attributes(plugin_root .. "/" .. relpath) do
+            n = n + 1
+            relpath = dir .. stem .. "_" .. n .. ext
+        end
+        local ok, err = util.makePath(plugin_root .. "/" .. dir)
+        if ok then
+            ok, err = Files.copy(path, plugin_root .. "/" .. relpath)
+        end
+        if not ok then
+            logger.warn("focusline: icon import copy failed", err)
+            UIManager:show(InfoMessage:new{
+                text = T(_("Could not copy that picture.\n\n%1"), tostring(err)),
+                icon = "notice-warning",
+            })
+            return
+        end
+        opts.on_pick(Templates.addUserEdgeImage(settings, label, relpath, "left"))
+    end
+
+    local function askName(path)
+        local name_dialog
+        name_dialog = InputDialog:new{
+            title = _("Name this edge image"),
+            input = path:match("([^/\\]+)%.%w+$"),
+            buttons = {
+                {
+                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(name_dialog) end },
+                    {
+                        text = _("Add"),
+                        is_enter_default = true,
+                        callback = function()
+                            local label = name_dialog:getInputText()
+                            if label and label ~= "" then
+                                UIManager:close(name_dialog)
+                                addPicture(path, label)
+                            end
+                        end,
+                    },
+                },
+            },
+        }
+        UIManager:show(name_dialog)
+        name_dialog:onShowKeyboard()
+    end
+
     local function importIcon()
-        local chooser
-        chooser = PathChooser:new{
-            title = _("Select a PNG or SVG icon to import"),
+        UIManager:show(PathChooser:new{
+            title = _("Tap a PNG or SVG picture"),
             select_file = true,
             select_directory = false,
             file_filter = extIsImage,
-            onConfirm = function(path)
-                local user_dir = plugin_root .. "/icons/user_imports"
-                util.makePath(user_dir)
-                local basename = path:match("([^/\\]+)$") or ("icon_" .. os.time())
-                local dest = user_dir .. "/" .. basename
-                local ok, err = pcall(ffiutil.copyFile, path, dest)
-                if not ok then
-                    logger.warn("focusline: icon import copy failed", err)
-                    UIManager:show(InfoMessage:new{ text = _("Could not copy that file.") })
-                    return
+            -- PathChooser itself only selects on a long press, and ignores
+            -- taps on files.
+            onMenuSelect = function(self, item)
+                if lfs.attributes(item.path, "mode") == "file" then
+                    return self:onMenuHold(item)
                 end
-                local relpath = "icons/user_imports/" .. basename
-                local name_dialog
-                name_dialog = InputDialog:new{
-                    title = _("Name this edge image"),
-                    input = basename:gsub("%.%w+$", ""),
-                    buttons = {
-                        {
-                            { text = _("Cancel"), id = "close", callback = function() UIManager:close(name_dialog) end },
-                            {
-                                text = _("Add"),
-                                is_enter_default = true,
-                                callback = function()
-                                    local label = name_dialog:getInputText()
-                                    UIManager:close(name_dialog)
-                                    if label and label ~= "" then
-                                        Templates.addUserEdgeImage(settings, label, relpath, "left")
-                                        refresh()
-                                    end
-                                end,
-                            },
-                        },
-                    },
-                }
-                UIManager:show(name_dialog)
-                name_dialog:onShowKeyboard()
+                return PathChooser.onMenuSelect(self, item)
             end,
-        }
-        UIManager:show(chooser)
+            onConfirm = function(path)
+                if Draw.canLoadIcon(path) then
+                    askName(path)
+                else
+                    UIManager:show(InfoMessage:new{
+                        text = _("That file is not a picture Focusline can show. It may be damaged."),
+                        icon = "notice-warning",
+                    })
+                end
+            end,
+        })
     end
 
     dialog = ButtonDialog:new{
@@ -488,4 +534,43 @@ function WeightPicker.show(settings, opts)
     UIManager:show(dialog)
 end
 
-return { StylePicker = StylePicker, EdgeImagePicker = EdgeImagePicker, WeightPicker = WeightPicker }
+-- Edge position picker ----------------------------------------------------
+-- Plain radio rows, the same list as the settings menu's "Edge position":
+-- the labels say it all, so there is no preview.
+local EdgePositionPicker = {}
+
+function EdgePositionPicker.show(settings, opts)
+    local edge = Templates.getEdgeImageById(settings, opts.edge_image_id)
+    local current = Templates.getEdgePosition(edge, opts.edge_position_id)
+    local dialog
+    local buttons = {}
+    for _i, position in ipairs(Templates.EDGE_POSITIONS) do
+        local mark = position == current and "◉" or "◯"
+        table.insert(buttons, {
+            {
+                text = mark .. "  " .. position.label,
+                align = "left",
+                font_bold = false,
+                callback = function()
+                    UIManager:close(dialog)
+                    opts.on_pick(position)
+                end,
+            },
+        })
+    end
+    table.insert(buttons, {
+        { text = _("Close"), callback = function() UIManager:close(dialog) end },
+    })
+    dialog = ButtonDialog:new{
+        title = _("Edge position"),
+        buttons = buttons,
+    }
+    UIManager:show(dialog)
+end
+
+return {
+    StylePicker = StylePicker,
+    EdgeImagePicker = EdgeImagePicker,
+    WeightPicker = WeightPicker,
+    EdgePositionPicker = EdgePositionPicker,
+}

@@ -18,6 +18,7 @@ local ffiutil = require("ffi/util")
 local _ = require("gettext")
 local T = ffiutil.template
 
+local About = require("focusline/ui/about")
 local ColorPicker = require("focusline/ui/color_picker")
 local Colors = require("focusline/lib/colors")
 local Pickers = require("focusline/ui/template_picker")
@@ -328,7 +329,9 @@ function SettingsMenu.build(fl)
                 callback = function(touchmenu_instance)
                     EdgeImagePicker.show(settings, {
                         plugin_root = fl.plugin_root,
-                        current_edge_image_id = settings:isEdgeImageEnabled() and settings:getEdgeImageId() or nil,
+                        get_current_id = function()
+                            return settings:isEdgeImageEnabled() and settings:getEdgeImageId() or nil
+                        end,
                         on_pick = function(edge_image)
                             fl:onEdgeImageChanged(edge_image)
                             refreshMenu(touchmenu_instance)
@@ -408,6 +411,14 @@ function SettingsMenu.build(fl)
                 checked_func = function() return settings:isNotificationEnabled() end,
                 callback = function()
                     settings:toggleNotification()
+                end,
+                separator = true,
+            },
+            {
+                text = _("About"),
+                keep_menu_open = true,
+                callback = function()
+                    About.show(fl.plugin_root)
                 end,
             },
         },

@@ -134,16 +134,18 @@ function Popup.buildTitleRow(width, title, right_widget)
     }
 end
 
--- Small "Style" / "Edge Image" / "Weight" chooser shown when the popup's
--- "Style" button is tapped, in front of the three existing pickers
--- (ui/template_picker.lua's StylePicker/EdgeImagePicker/WeightPicker) - these
--- remain three separate catalogs/dialogs (see that file's doc comment), this
--- is just a one-tap fork in front of them so all three are reachable from a
+-- Small "Style" / "Weight" / "Edge Image" / "Edge Position" chooser shown when the popup's
+-- "Style" button is tapped, in front of the pickers
+-- in ui/template_picker.lua - these
+-- remain separate catalogs/dialogs (see that file's doc comment), this
+-- is just a one-tap fork in front of them so all are reachable from a
 -- single button on the popup's main row.
 --
--- on_style()/on_edge_image()/on_weight() are called after this chooser has
--- already closed itself; the caller opens whichever picker was chosen.
-function Popup.showStyleOrEdgeImage(on_style, on_edge_image, on_weight)
+-- on_style()/on_edge_image()/on_weight()/on_edge_position() are called after
+-- this chooser has already closed itself; the caller opens whichever picker
+-- was chosen. on_edge_position is nil when there is no edge image to place,
+-- which grays its button out.
+function Popup.showStyleOrEdgeImage(on_style, on_edge_image, on_weight, on_edge_position)
     local dialog
     dialog = ButtonDialog:new{
         title = _("Change look"),
@@ -157,6 +159,15 @@ function Popup.showStyleOrEdgeImage(on_style, on_edge_image, on_weight)
                     end,
                 },
                 {
+                    text = _("Weight"),
+                    callback = function()
+                        UIManager:close(dialog)
+                        on_weight()
+                    end,
+                },
+            },
+            {
+                {
                     text = _("Edge Image"),
                     callback = function()
                         UIManager:close(dialog)
@@ -164,10 +175,11 @@ function Popup.showStyleOrEdgeImage(on_style, on_edge_image, on_weight)
                     end,
                 },
                 {
-                    text = _("Weight"),
+                    text = _("Edge Position"),
+                    enabled = on_edge_position ~= nil,
                     callback = function()
                         UIManager:close(dialog)
-                        on_weight()
+                        on_edge_position()
                     end,
                 },
             },

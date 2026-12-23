@@ -283,8 +283,22 @@ function Settings:setEdgeImageEnabled(value, doc_only)
     end
 end
 
+-- An imported image can be deleted while this or any other book still has it
+-- chosen; such a choice is skipped, as if it had never been made.
 function Settings:getEdgeImageId()
-    return self:getDoc("edge_image_id") or self:getGlobal("edge_image_id")
+    local function existing(id)
+        if not id or not id:match("^user_") then
+            return id
+        end
+        for _, t in ipairs(self:getUserEdgeImages()) do
+            if t.id == id then
+                return id
+            end
+        end
+    end
+    return existing(self:getDoc("edge_image_id"))
+        or existing(self:getGlobal("edge_image_id"))
+        or GLOBAL_DEFAULTS.edge_image_id
 end
 
 function Settings:setEdgeImageId(value, doc_only)

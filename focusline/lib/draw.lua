@@ -736,6 +736,23 @@ local function getIconWidget(plugin_root, icon_relpath, target_h)
     return w
 end
 
+-- Whether the picture file at `full_path` can be drawn at all.
+function Draw.canLoadIcon(full_path)
+    local ok, icon_bb = pcall(renderIcon, full_path, 32)
+    if not ok or not icon_bb then
+        return false
+    end
+    local usable = icon_bb:getWidth() > 0 and icon_bb:getHeight() > 0
+    icon_bb:free()
+    return usable
+end
+
+-- Drops what is cached for an icon whose file has been deleted, since the
+-- file name may be used again for another picture.
+function Draw.forgetIcon(icon_relpath)
+    icon_cache[icon_relpath] = nil
+end
+
 local ICON_MIN = 8 -- px; below this an icon is an unreadable smudge
 local ICON_GAP = BOX_BORDER_THICK_BASE + Size.padding.small -- icon to text, when there is room
 local ICON_GAP_TIGHT = math.max(1, Size.border.thin) -- ... and when there is not

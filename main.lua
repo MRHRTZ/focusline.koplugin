@@ -24,6 +24,7 @@ local Marker = require("focusline/lib/marker")
 local Resume = require("focusline/lib/resume")
 local Settings = require("focusline/lib/settings")
 local Templates = require("focusline/lib/templates")
+local Updater = require("focusline/lib/updater")
 local MarkerPopup = require("focusline/ui/marker_popup")
 local PersistentPopup = require("focusline/ui/persistent_popup")
 local SettingsMenu = require("focusline/ui/settings_menu")
@@ -48,6 +49,8 @@ local PREV_KEY_NAME = { paging = "GotoPrevPage", rolling = "GotoPrevView" }
 
 function Focusline:init()
     self.plugin_root = self.path -- set by PluginLoader before :new() is called
+    -- Read now, while the files on disk are sure to be the ones running.
+    Updater.getVersion(self.plugin_root)
     self.settings = Settings:new{ ui = self.ui }
     self.capability = Capability:new{ ui = self.ui }
     self.bridge = AnnotationBridge:new{ ui = self.ui, view = self.view }
@@ -533,6 +536,26 @@ function Focusline:onPersistentEdgeImageChanged(item, edge_image)
         edge_position_id = self.settings:getEdgePositionId()
     end
     local template = Templates.resolve(self.settings, style_id, edge_id, item.color, weight_id, edge_position_id)
+    self.bridge:restylePersistentHighlight(item, template)
+end
+
+-- The edge position id a persistent highlight was saved with, nil if none was
+-- chosen (its edge image's own default side then applies).
+function Focusline:getPersistentEdgePositionId(item)
+    local _, _, _, edge_position_id =
+        Templates.decomposeId(Templates.decodePersistentTemplateId(item.drawer))
+    return edge_position_id
+end
+
+-- Move one persistent highlight's edge image to another position, keeping
+-- the rest of its look. Only meaningful when it has an edge image.
+function Focusline:onPersistentEdgePositionChanged(item, position_id)
+    local style_id, edge_id, weight_id =
+        Templates.decomposeId(Templates.decodePersistentTemplateId(item.drawer))
+    if not edge_id then
+        return
+    end
+    local template = Templates.resolve(self.settings, style_id, edge_id, item.color, weight_id, position_id)
     self.bridge:restylePersistentHighlight(item, template)
 end
 

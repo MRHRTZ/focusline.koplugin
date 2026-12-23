@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.5.0
+
+### Edge position
+
+- A new **Edge position** setting chooses where the edge image goes: beside
+  every line of the marked text, or only its first or last line, on the
+  left, the right or both sides. Until you choose, everything stays as it
+  was: the left side of every line (the right side for the Arrow).
+- Reachable from the Focusline menu, below **Edge image**, and from the
+  marker and persistent-highlight popups, under **Style**. A persistent
+  highlight keeps its own position, independent of the live marker.
+- The edge image of a persistent highlight that starts or ends in the middle
+  of a line no longer covers the words next to it.
+
+### About and updates
+
+- A new **About** entry at the end of the Focusline menu shows the installed
+  version. Its **Check for updates** button looks for a newer release and,
+  after asking, downloads and installs it. The download is checked before
+  anything is replaced, and imported edge images are kept.
+
+### Importing edge images
+
+- A tap now picks a file. It used to take a long press, without saying so.
+- An imported picture is used right away, instead of only being added to the
+  end of the list.
+- Two pictures with the same file name no longer overwrite each other. (Two
+  that already did still share one file: delete both and import them again.)
+- A file that is not a usable picture, or cannot be copied, now gives a
+  message instead of an entry that shows nothing.
+- Fixed a crash when long-pressing an imported picture to rename or delete
+  it.
+- Deleting a picture that is in use puts the marker back to the default one.
+
 ## 0.4.1
 
 ### Drawing notes

@@ -33,7 +33,8 @@ stopped.
   Gold, Lavender, Powder Cyan and Custom color.
 - **A small picture beside the line** if you like: two cats, a cat head, a
   chick, two fish, two stars, an onigiri, an autumn leaf, a flower, a star,
-  a leaf, an arrow, or a picture of your own.
+  a leaf, an arrow, or a picture of your own. Put it beside every line, or
+  only the first or last one, on the left, the right or both sides.
 - **Works with your page-turn buttons**, including Bluetooth page turners.
 - **Remembers your place.** Close the book, open it tomorrow, and the marker
   is on the same sentence.
@@ -48,6 +49,7 @@ stopped.
   independent highlight, with its own note and style, while the live marker
   carries on moving. Keep as many as you like.
 - **Works in day mode and night mode.**
+- **Updates itself** from its own menu, when you ask it to.
 
 ## Screenshots
 
@@ -95,8 +97,11 @@ When it is in the right place, the `plugins` folder contains a folder named
 `focusline.koplugin`, and inside that you see `main.lua`. If you see another
 `focusline.koplugin` folder inside it instead, move the inner one up a level.
 
-To update later, download the new file and replace the old folder the same
-way. Your settings are kept.
+To update later, open the Focusline menu, tap **About** (the last entry) and
+then **Check for updates**. If there is a newer version, tap **Update** and
+restart KOReader. You can also download the new file and replace the old
+folder the same way as above. Your settings are kept either way, but pictures
+you imported yourself are only kept by **Check for updates**.
 
 ## How to use
 
@@ -169,9 +174,10 @@ Tap the marker itself. A small window opens:
   **Eraser** toggle, plus **Undo**, **Redo** and **Clear** below the sheet.
   A sentence can have both: **Swap Drawing** and **Swap Text** switch
   between them without deleting either.
-- **Style**: choose **Style** (one of the 17 styles), **Edge Image** (the
-  small picture, or turn it off with its **None** row), or **Weight** (how
-  thick the lines are: Thin, Medium or Bold).
+- **Style**: choose **Style** (one of the 17 styles), **Weight** (how thick
+  the lines are: Thin, Medium or Bold), **Edge Image** (the small picture, or
+  turn it off with its **None** row), or **Edge Position** (which lines and
+  which side the picture goes on).
 - **Lock**: freezes the marker's current spot into a brand new, independent
   persistent highlight, with its own note, style and color. The live marker
   keeps moving as usual; the persistent highlight stays right where it was
@@ -188,6 +194,8 @@ Everything else is in the Focusline menu:
 | <img src="images/menu.png" alt="The Focusline menu" width="340"> | <img src="images/color-picker.png" alt="Choosing a color" width="340"> |
 | **Styles** | **Picture beside the line** |
 | <img src="images/style-picker.png" alt="Choosing a style" width="340"> | <img src="images/edge-image-picker.png" alt="Choosing a picture" width="340"> |
+| **Where the picture goes** | **About and updates** |
+| <img src="images/edge-position.png" alt="Choosing which lines and which side the picture goes on" width="340"> | <img src="images/about.png" alt="The installed version, with a button to check for updates" width="340"> |
 
 | Menu entry | What it does |
 | --- | --- |
@@ -206,6 +214,11 @@ Everything else is in the Focusline menu:
 | Auto-advance | Moves the marker by itself, on a manual interval or a reading-speed-based timer. |
 | Keyboard / page-turn button bindings | Lets the page-turn buttons move the marker. On by default. Untick it to make the buttons turn pages again. |
 | Notify on auto-advance pause | Shows a short message when auto-advance pauses. |
+| About | Shows which version you have, and checks for updates. |
+
+**To use your own picture**, open **Edge image**, tap **Import PNG/SVG…**, tap
+the file and give it a name. A small picture with a transparent background
+works best. To rename or delete it later, press and hold it in the list.
 
 ### Good to know
 

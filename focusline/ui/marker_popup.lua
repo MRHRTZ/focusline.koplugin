@@ -15,7 +15,8 @@ KOReader's stock highlight-edit dialog for that one annotation item.
     colors can be tried in a row. It closes with the X or a tap outside.
   - Note   -> this item's typed note or drawing (ui/note_editor.lua).
   - Style  -> a small chooser (ui/popup_common.lua's showStyleOrEdgeImage)
-              offering Focusline's style picker or its edge-image picker.
+              offering the style, weight, edge-image and edge-position
+              pickers.
   - Lock   -> freezes the marker's current look into a brand new,
               independent "persistent highlight" at this spot
               (fl:createPersistentHighlightFromMarker) - the live marker
@@ -54,6 +55,7 @@ local Pickers = require("focusline/ui/template_picker")
 local StylePicker = Pickers.StylePicker
 local EdgeImagePicker = Pickers.EdgeImagePicker
 local WeightPicker = Pickers.WeightPicker
+local EdgePositionPicker = Pickers.EdgePositionPicker
 local Templates = require("focusline/lib/templates")
 local CustomColorDialog = require("focusline/ui/custom_color_dialog")
 local NoteEditor = require("focusline/ui/note_editor")
@@ -118,8 +120,10 @@ function MarkerPopup.show(fl)
                             function()
                                 EdgeImagePicker.show(fl.settings, {
                                     plugin_root = fl.plugin_root,
-                                    current_edge_image_id = fl.settings:isEdgeImageEnabled()
-                                        and fl.settings:getEdgeImageId() or nil,
+                                    get_current_id = function()
+                                        return fl.settings:isEdgeImageEnabled()
+                                            and fl.settings:getEdgeImageId() or nil
+                                    end,
                                     on_pick = function(edge_image)
                                         fl:onEdgeImageChanged(edge_image)
                                     end,
@@ -134,7 +138,16 @@ function MarkerPopup.show(fl)
                                         fl:onWeightChanged(weight)
                                     end,
                                 })
-                            end
+                            end,
+                            fl.settings:isEdgeImageEnabled() and function()
+                                EdgePositionPicker.show(fl.settings, {
+                                    edge_image_id = fl.settings:getEdgeImageId(),
+                                    edge_position_id = fl.settings:getEdgePositionId(),
+                                    on_pick = function(position)
+                                        fl:onEdgePositionChanged(position.id)
+                                    end,
+                                })
+                            end or nil
                         )
                     end,
                 },
