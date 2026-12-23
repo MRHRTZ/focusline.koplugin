@@ -63,6 +63,31 @@ local function granularitySubItems(fl)
     return items
 end
 
+-- The position in effect, which is the current edge image's own default side
+-- until the reader picks one.
+local function currentEdgePosition(settings)
+    local edge = Templates.getEdgeImageById(settings, settings:getEdgeImageId())
+    return Templates.getEdgePosition(edge, settings:getEdgePositionId())
+end
+
+local function edgePositionSubItems(fl)
+    local items = {}
+    for _, p in ipairs(Templates.EDGE_POSITIONS) do
+        table.insert(items, {
+            text = p.label,
+            radio = true,
+            checked_func = function()
+                local current = currentEdgePosition(fl.settings)
+                return current ~= nil and current.id == p.id
+            end,
+            callback = function()
+                fl:onEdgePositionChanged(p.id)
+            end,
+        })
+    end
+    return items
+end
+
 local AUTO_ADVANCE_MODES = {
     {
         id = "manual",
@@ -310,6 +335,14 @@ function SettingsMenu.build(fl)
                         end,
                     })
                 end,
+            },
+            {
+                text_func = function()
+                    local p = currentEdgePosition(settings)
+                    return T(_("Edge position: %1"), p and p.label or "?")
+                end,
+                enabled_func = function() return settings:isEdgeImageEnabled() end,
+                sub_item_table = edgePositionSubItems(fl),
             },
             {
                 text_func = function()

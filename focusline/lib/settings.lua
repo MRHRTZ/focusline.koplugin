@@ -47,6 +47,7 @@ local GLOBAL_DEFAULTS = {
     weight_id = "medium", -- lib/templates.lua's Templates.WEIGHTS: "thin" | "medium" | "bold"
     edge_image_enabled = false,
     edge_image_id = "edge_star",
+    edge_position_id = nil, -- nil = each edge image's own side, on every line (see lib/templates.lua's EDGE_POSITIONS)
     color_name = Colors.DEFAULT, -- a lib/colors.lua palette id, or a stock KOReader color name
     resume_enabled = true, -- "Jump to marker when reopening this book"
     persistent_marker = true, -- keep the marker exactly where it is during manual page turns
@@ -71,6 +72,7 @@ local DOC_DEFAULTS = {
     weight_id = nil, -- nil = use global default
     edge_image_id = nil, -- nil = use global default
     edge_image_enabled = nil, -- nil = use global default
+    edge_position_id = nil, -- nil = use global default
     resume_enabled = nil, -- nil = use global default
     persistent_marker = nil, -- nil = use global default
     auto_advance_enabled = nil, -- nil = use global default
@@ -290,6 +292,19 @@ function Settings:setEdgeImageId(value, doc_only)
         self:setDoc("edge_image_id", value)
     else
         self:setGlobal("edge_image_id", value)
+    end
+end
+
+-- nil when the reader never chose a position (see Templates.getEdgePosition).
+function Settings:getEdgePositionId()
+    return self:getDoc("edge_position_id") or self:getGlobal("edge_position_id")
+end
+
+function Settings:setEdgePositionId(value, doc_only)
+    if doc_only then
+        self:setDoc("edge_position_id", value)
+    else
+        self:setGlobal("edge_position_id", value)
     end
 end
 

@@ -141,6 +141,44 @@ Templates.EDGE_IMAGES_BUILTIN = {
     { id = "edge_chick", label = _("Chick"), edge_icon = "icons/chick.png", edge_position = "left" },
 }
 
+-- Where the edge image goes: on which side of the marked text, and beside
+-- which of its lines (`line`: "all" | "first" | "last"). A user choice like
+-- weight, stored separately (`edge_position_id`). Until the reader makes that
+-- choice, each edge image keeps its own `edge_position` from the catalog.
+-- Ids end up inside template ids (see Templates.resolve), so they must not
+-- contain "+", "@" or "~".
+Templates.EDGE_POSITIONS = {
+    { id = "both_all", label = _("Every line, both sides"),
+        places = { { side = "left", line = "all" }, { side = "right", line = "all" } } },
+    { id = "left_all", label = _("Every line, left side"),
+        places = { { side = "left", line = "all" } } },
+    { id = "right_all", label = _("Every line, right side"),
+        places = { { side = "right", line = "all" } } },
+    { id = "left_start", label = _("First line only, left side"),
+        places = { { side = "left", line = "first" } } },
+    { id = "left_start_right_end", label = _("First line left, last line right"),
+        places = { { side = "left", line = "first" }, { side = "right", line = "last" } } },
+    { id = "left_end", label = _("Last line only, left side"),
+        places = { { side = "left", line = "last" } } },
+    { id = "right_start", label = _("First line only, right side"),
+        places = { { side = "right", line = "first" } } },
+    { id = "right_end", label = _("Last line only, right side"),
+        places = { { side = "right", line = "last" } } },
+}
+
+local EDGE_POSITIONS_BY_ID = {}
+for _, p in ipairs(Templates.EDGE_POSITIONS) do
+    EDGE_POSITIONS_BY_ID[p.id] = p
+end
+
+-- The EDGE_POSITIONS entry in effect for `edge` (may be nil): the reader's
+-- choice, or else the image's own side on every line. Returns nil only for a
+-- "top"/"bottom" image with no choice made.
+function Templates.getEdgePosition(edge, position_id)
+    return EDGE_POSITIONS_BY_ID[position_id]
+        or EDGE_POSITIONS_BY_ID[(edge and edge.edge_position or "left") .. "_all"]
+end
+
 local STYLES_BY_ID = {}
 for _, t in ipairs(Templates.STYLES) do
     STYLES_BY_ID[t.id] = t
@@ -268,7 +306,10 @@ local WEIGHT_IGNORES_KIND = { invert = true }
 -- ("invert"), so changing it alone never looks like a different look to
 -- restyleMarker()/restylePersistentHighlight()'s "did anything change"
 -- check.
-function Templates.resolve(settings, style_id, edge_image_id, color_name, weight_id)
+--
+-- `edge_position_id` (Templates.EDGE_POSITIONS) is part of the `id` only when
+-- there is an edge image and the reader has chosen a position.
+function Templates.resolve(settings, style_id, edge_image_id, color_name, weight_id, edge_position_id)
     local style = Templates.getStyleById(style_id) or STYLES_BY_ID.box
     local edge = Templates.getEdgeImageById(settings, edge_image_id)
     local weight = Templates.getWeightById(weight_id)
@@ -281,6 +322,9 @@ function Templates.resolve(settings, style_id, edge_image_id, color_name, weight
         drawer = style.kind -- "underscore" | "strikeout" | "invert"
     end
     local id = style.id .. (edge and ("+" .. edge.id) or "")
+    if edge and EDGE_POSITIONS_BY_ID[edge_position_id] then
+        id = id .. "@" .. edge_position_id
+    end
     if weight_nondefault then
         id = id .. "~" .. weight.id
     end
@@ -295,16 +339,21 @@ end
 
 -- Build the composite catalog view lib/draw.lua's live drawHighlightRect
 -- patch needs to paint the CURRENT marker: the style's kind plus the edge
--- image's icon/position, if any, plus the weight scale factor hand-drawn
+-- image's icon and the places it goes, if any, plus the weight scale factor hand-drawn
 -- style painters apply to their own thickness constants.
-function Templates.resolveComposite(settings, style_id, edge_image_id, weight_id)
+function Templates.resolveComposite(settings, style_id, edge_image_id, weight_id, edge_position_id)
     local style = Templates.getStyleById(style_id) or STYLES_BY_ID.box
     local edge = Templates.getEdgeImageById(settings, edge_image_id)
     local weight = Templates.getWeightById(weight_id)
+    local edge_places
+    if edge then
+        local position = Templates.getEdgePosition(edge, edge_position_id)
+        edge_places = position and position.places or { { side = edge.edge_position, line = "all" } }
+    end
     return {
         style_kind = style.kind,
         edge_icon = edge and edge.edge_icon or nil,
-        edge_position = edge and edge.edge_position or nil,
+        edge_places = edge_places,
         weight_scale = weight.scale,
     }
 end
@@ -357,12 +406,13 @@ end
 -- settings, see lib/draw.lua's per-item template lookup for persistent
 -- highlights.
 function Templates.resolveCompositeFromId(settings, id)
-    local style_id, edge_id, weight_id = Templates.decomposeId(id)
-    return Templates.resolveComposite(settings, style_id, edge_id, weight_id)
+    local style_id, edge_id, weight_id, edge_position_id = Templates.decomposeId(id)
+    return Templates.resolveComposite(settings, style_id, edge_id, weight_id, edge_position_id)
 end
 
 -- The inverse of Templates.resolve()'s `id` field (`style.id`, optionally
--- followed by `"+" .. edge.id`, optionally followed by `"~" .. weight.id`):
+-- followed by `"+" .. edge.id`, itself optionally followed by
+-- `"@" .. edge_position_id`, optionally followed by `"~" .. weight.id`):
 -- splits it back into the style id, the edge image id (nil if there was
 -- none), and the weight id (nil if the style's weight was Medium, the
 -- default - see resolve()'s `weight_applies`/DEFAULT_WEIGHT_ID check). Used
@@ -371,20 +421,24 @@ end
 -- `item.focusline_template_id`, which (unlike the live marker) has no
 -- settings-derived style_id/edge_image_id/weight_id of its own to read back.
 --
+-- The 4th return value is the edge position id, nil if none was chosen when
+-- the id was saved (the image's own default side then applies).
+--
 -- Ids saved before weight existed never contain a "~" segment, so they
 -- decode with weight_id = nil (resolveComposite/getWeightById then falls
 -- back to Medium) - fully backward compatible.
 function Templates.decomposeId(id)
     if not id then
-        return nil, nil, nil
+        return nil, nil, nil, nil
     end
     local rest, weight_id = id:match("^(.-)~(.+)$")
     rest = rest or id
     local style_id, edge_id = rest:match("^(.-)%+(.+)$")
     if style_id then
-        return style_id, edge_id, weight_id
+        local bare_edge_id, edge_position_id = edge_id:match("^(.-)@(.+)$")
+        return style_id, bare_edge_id or edge_id, weight_id, edge_position_id
     end
-    return rest, nil, weight_id
+    return rest, nil, weight_id, nil
 end
 
 return Templates

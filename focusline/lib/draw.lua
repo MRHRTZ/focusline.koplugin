@@ -595,6 +595,82 @@ local function rectEnds(marker, rect)
     return same(first), same(last)
 end
 
+-- The same question as rectEnds(), for the persistent highlight line being
+-- drawn right now. KOReader adds each line to `highlight.visible_boxes` just
+-- before drawing it, so the last entry there is this line, and its `index`
+-- says which annotation it belongs to. That annotation's own lines are then
+-- looked up once per line: the answer is kept on the entry, which KOReader
+-- caches (and drops) together with the page's highlights.
+-- Returns true, true when it can't be told, like rectEnds().
+local function persistentRectEnds(view)
+    local visible = view.highlight.visible_boxes
+    local entry = visible and visible[#visible]
+    if not entry then
+        return true, true
+    end
+    if entry.focusline_first == nil then
+        entry.focusline_first, entry.focusline_last = true, true
+        local ok, boxes = pcall(function()
+            local item = view.ui.annotation.annotations[entry.index]
+            if view.ui.rolling then
+                return view.document:getScreenBoxesFromPositions(item.pos0, item.pos1, true)
+            end
+            return view.document:getPageBoxesFromPositions(item.page, item.pos0, item.pos1)
+        end)
+        if ok and type(boxes) == "table" then
+            local rect = entry.rect
+            local function same(box)
+                return box.x == rect.x and box.y == rect.y and box.w == rect.w and box.h == rect.h
+            end
+            local first, last, found
+            for _, box in ipairs(boxes) do
+                if box.h and box.h ~= 0 then
+                    first = first or box
+                    last = box
+                    found = found or same(box)
+                end
+            end
+            if found then
+                entry.focusline_first, entry.focusline_last = same(first), same(last)
+            end
+        end
+    end
+    return entry.focusline_first, entry.focusline_last
+end
+
+-- Marker:getLineBounds() for the persistent highlight line being drawn right
+-- now (see persistentRectEnds() for how it is found), or nil if unknown.
+-- Only the unit is kept on the entry: the bounds are screen coordinates,
+-- which change when a zoomed page is panned.
+local function persistentLineBounds(view, marker, rect)
+    local visible = view.highlight.visible_boxes
+    local entry = visible and visible[#visible]
+    if not entry or not marker then
+        return nil
+    end
+    if entry.focusline_unit == nil then
+        local ok, unit = pcall(function()
+            return marker:getItemUnit(view.ui.annotation.annotations[entry.index])
+        end)
+        entry.focusline_unit = ok and unit or false
+    end
+    if not entry.focusline_unit then
+        return nil
+    end
+    local ok, bounds = pcall(marker.getLineBounds, marker, rect, entry.focusline_unit)
+    return ok and bounds or nil
+end
+
+-- Whether any of an edge image's places is tied to the first or last line.
+local function placesNeedEnds(places)
+    for _, place in ipairs(places) do
+        if place.line ~= "all" then
+            return true
+        end
+    end
+    return false
+end
+
 -- icon_relpath -> { [requested_h] = ImageWidget instance }, kept alive for
 -- the plugin's lifetime; icons are tiny so this is cheap and avoids
 -- re-decoding the SVG on every repaint while the marker sits still.
@@ -705,7 +781,8 @@ local function fitIconBeside(plugin_root, icon_relpath, want_h, room)
     return icon, size, ICON_GAP_TIGHT
 end
 
--- Paints `template.edge_icon` beside the marked text - never on top of any
+-- Paints `template.edge_icon` on one `side` ("left" | "right" | "top" |
+-- "bottom") of the marked text - never on top of any
 -- text, the marker's own or its neighbours'.
 --
 -- A left/right icon is a flag in the free space beside the LINE the rect is
@@ -718,22 +795,21 @@ end
 -- neither covers a letter nor is cut off by the edge of the screen. (With
 -- narrow page margins that makes for a small icon: wider margins, or an
 -- indented first line, give it room to be drawn at full size.)
-local function paintEdgeIcon(bb, x, y, w, h, template, plugin_root, bounds)
+local function paintEdgeIcon(bb, x, y, w, h, template, side, plugin_root, bounds)
     if not (template.edge_icon and plugin_root) then
         return
     end
     local icon_h = math.min(h, math.max(16, math.floor(h * 0.7)))
-    local position = template.edge_position
     local icon, size, gap, icon_x, icon_y
 
-    if position == "top" or position == "bottom" then
+    if side == "top" or side == "bottom" then
         icon, size = fitIcon(plugin_root, template.edge_icon, icon_h)
         if not icon then
             return
         end
         icon_x = x + math.floor((w - size.w) / 2)
-        icon_y = position == "top" and (y - size.h - ICON_GAP) or (y + h + ICON_GAP)
-    elseif position == "right" then
+        icon_y = side == "top" and (y - size.h - ICON_GAP) or (y + h + ICON_GAP)
+    elseif side == "right" then
         local screen_w = bb:getWidth()
         local line_right = math.max(x + w, bounds and bounds.right or 0)
         icon, size, gap = fitIconBeside(plugin_root, template.edge_icon, icon_h, screen_w - line_right)
@@ -761,7 +837,7 @@ end
 --                                user-imported, so resolving one needs
 --                                Settings:getUserEdgeImages())
 --   fl:getCurrentTemplate()   -- returns the LIVE MARKER's composite look
---                                ({style_kind, edge_icon, edge_position}), or
+--                                ({style_kind, edge_icon, edge_places}), or
 --                                nil. Used only when `drawer == "focusline"`
 --                                exactly (the live marker never encodes
 --                                itself, see Templates.encodeDrawer) - both
@@ -857,18 +933,30 @@ function Draw.install(fl)
         -- this is what lets ANY style carry a decorative edge image.
         if template.edge_icon then
             local bounds
-            -- Only the live marker can ask lib/marker.lua where its text
-            -- line's free space begins (getLineBounds); a persistent
-            -- highlight's icon is placed with no such hint (paintEdgeIcon
-            -- falls back to the rect's own edges), which can hang it over a
-            -- neighbouring word on a line it doesn't fully own - an accepted
-            -- trade-off for highlights lib/marker.lua knows nothing about.
-            local marker = (not persistent_id) and active and active.marker
-            if marker then
+            -- Where the text line's free space begins, so that the icon does
+            -- not hang over a neighbouring word (without it, paintEdgeIcon
+            -- falls back to the rect's own edges).
+            local marker = active and active.marker
+            if persistent_id then
+                bounds = persistentLineBounds(self, marker, rect)
+            elseif marker then
                 local ok, res = pcall(marker.getLineBounds, marker, rect)
                 bounds = ok and res or nil
             end
-            paintEdgeIcon(bb, x, y, w, h, template, plugin_root, bounds)
+            local is_first, is_last = true, true
+            if placesNeedEnds(template.edge_places) then
+                if persistent_id then
+                    is_first, is_last = persistentRectEnds(self)
+                else
+                    is_first, is_last = rectEnds(marker, rect)
+                end
+            end
+            for _, place in ipairs(template.edge_places) do
+                if place.line == "all" or (place.line == "first" and is_first)
+                    or (place.line == "last" and is_last) then
+                    paintEdgeIcon(bb, x, y, w, h, template, place.side, plugin_root, bounds)
+                end
+            end
         end
     end
 end

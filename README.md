@@ -197,6 +197,7 @@ Everything else is in the Focusline menu:
 | Weight | How thick the marker's lines are: Thin, Medium or Bold. |
 | Edge image (decorative icon) | Shows or hides the small picture beside the marked line. |
 | Edge image | Which picture to show. **Import PNG/SVG…** lets you use your own. |
+| Edge position | Where the picture goes: beside every line, or only the first or last line of the marked text, on the left, the right or both sides. |
 | Color | The color of the marker. |
 | Quick-style cycle includes | Which styles the "cycle marker style" gesture goes through. |
 | Persistent marker | Keeps the marker on its page and sentence while you turn pages yourself. On by default. |

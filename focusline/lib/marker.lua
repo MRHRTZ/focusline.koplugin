@@ -250,11 +250,25 @@ end
 -- begins: `{ left = x, right = x }` in screen coordinates, or nil if unknown.
 -- Used by lib/draw.lua to put the edge icon beside the line instead of on
 -- top of the words next to a marker that starts or ends mid-line.
-function Marker:getLineBounds(rect)
-    if not self.segmenter or not self.unit or not rect then
+-- `unit` defaults to the marker's own.
+function Marker:getLineBounds(rect, unit)
+    unit = unit or self.unit
+    if not self.segmenter or not unit or not rect then
         return nil
     end
-    return self.segmenter:getLineBounds(self.unit, rect)
+    return self.segmenter:getLineBounds(unit, rect)
+end
+
+-- The segmenter unit covering a saved highlight, for getLineBounds() above;
+-- nil if unknown.
+function Marker:getItemUnit(item)
+    if not self.segmenter then
+        return nil
+    end
+    if self.ui.rolling then
+        return self.segmenter:getUnitFromPositions(item.pos0, item.pos1)
+    end
+    return self.segmenter:getUnitFromPositions(item.page, item.pos0, item.pos1)
 end
 
 -- A stable, serializable anchor for the current unit, suitable for
